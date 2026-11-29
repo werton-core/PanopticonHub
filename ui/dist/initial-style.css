@@ -15,8 +15,7 @@
 .pt-initial-style:not([open]) { display: none; }
 
 .pt-initial-style::backdrop {
-    background: #000000b8;
-    backdrop-filter: blur(11px);
+    background: #000000d9;
 }
 
 .pt-initial-style .modal-title {

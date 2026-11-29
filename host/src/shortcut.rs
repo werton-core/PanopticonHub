@@ -5,20 +5,22 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows::{
-    core::{Interface, PCWSTR},
+    core::{Interface, GUID, PCWSTR},
     Win32::{
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
         },
         UI::Shell::{
-            FOLDERID_Desktop, IShellLinkW, SHChangeNotify, SHGetKnownFolderPath, ShellLink,
-            KF_FLAG_DEFAULT, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_PATHW, SLGP_RAWPATH,
+            FOLDERID_Desktop, FOLDERID_PublicDesktop, IShellLinkW, SHChangeNotify,
+            SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT,
+            SHCNF_PATHW, SLGP_RAWPATH,
         },
     },
 };
 
 const ICON_INDEX: i32 = -204;
+const SHORTCUT_NAME: &str = "Panopticon Hub.lnk";
 
 fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain([0]).collect()
@@ -54,17 +56,15 @@ impl Drop for ComApartment {
     }
 }
 
-pub fn desktop_shortcut() -> io::Result<PathBuf> {
-    let _com = ComApartment::enter()?;
+fn desktop_shortcut(folder: &GUID) -> io::Result<PathBuf> {
     unsafe {
-        let desktop = SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)
-            .map_err(windows_error)?;
+        let desktop = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None).map_err(windows_error)?;
         let directory = desktop
             .to_string()
             .map(PathBuf::from)
             .map_err(io::Error::other);
         CoTaskMemFree(Some(desktop.0.cast()));
-        Ok(directory?.join("Panopticon Hub.lnk"))
+        Ok(directory?.join(SHORTCUT_NAME))
     }
 }
 
@@ -116,9 +116,7 @@ fn target_matches(link: &IShellLinkW, path: &Path) -> io::Result<bool> {
     Ok(same_path(&target, path))
 }
 
-#[allow(dead_code)]
-pub fn upgraded(path: &Path, exe: &Path, core: &Path) -> io::Result<Option<Vec<u8>>> {
-    let _com = ComApartment::enter()?;
+fn upgraded(path: &Path, exe: &Path, core: &Path) -> io::Result<Option<Vec<u8>>> {
     let link = load_link(path)?;
     let correct_target = target_matches(&link, exe)?;
     if !correct_target && !target_matches(&link, core)? {
@@ -131,35 +129,77 @@ pub fn upgraded(path: &Path, exe: &Path, core: &Path) -> io::Result<Option<Vec<u
         return Ok(None);
     }
     let temp = tempfile::tempdir()?;
-    let updated = temp.path().join("Panopticon Hub.lnk");
+    let updated = temp.path().join(SHORTCUT_NAME);
     apply(&link, exe, &updated)?;
     std::fs::read(updated).map(Some)
 }
 
-#[allow(dead_code)]
 pub fn create(exe: &Path, core: &Path) -> io::Result<()> {
-    let shortcut = desktop_shortcut()?;
-    if shortcut.exists() {
-        if let Some(bytes) = upgraded(&shortcut, exe, core)? {
+    let _com = ComApartment::enter()?;
+    create_at(
+        &desktop_shortcut(&FOLDERID_Desktop)?,
+        &desktop_shortcut(&FOLDERID_PublicDesktop)?,
+        exe,
+        core,
+    )
+}
+
+fn create_at(shortcut: &Path, shared: &Path, exe: &Path, core: &Path) -> io::Result<()> {
+    if shortcut.try_exists()? {
+        if let Some(bytes) = upgraded(shortcut, exe, core)? {
             let parent = shortcut
                 .parent()
                 .ok_or_else(|| io::Error::other("Не найдена папка ярлыка."))?;
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
             std::io::Write::write_all(&mut temp, &bytes)?;
-            temp.persist(&shortcut)?;
-            notify_shortcut(&shortcut);
-        } else {
-            let _com = ComApartment::enter()?;
-            if !target_matches(&load_link(&shortcut)?, exe)? {
-                return Err(io::Error::other(
-                    "Этот ярлык принадлежит другому приложению.",
-                ));
-            }
+            temp.persist(shortcut)?;
+            notify_shortcut(shortcut);
+            return Ok(());
         }
-        return Ok(());
+        return check_target(shortcut, exe);
     }
-    let _com = ComApartment::enter()?;
-    apply(&new_link()?, exe, &shortcut)?;
-    notify_shortcut(&shortcut);
+    if shared.try_exists()? {
+        return check_target(shared, exe);
+    }
+    apply(&new_link()?, exe, shortcut)?;
+    notify_shortcut(shortcut);
     Ok(())
+}
+
+fn check_target(shortcut: &Path, exe: &Path) -> io::Result<()> {
+    if !target_matches(&load_link(shortcut)?, exe)? {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "Ярлык «Panopticon Hub» уже указывает на другую установку.",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_action_preserves_the_shared_installer_shortcut() {
+        let _com = ComApartment::enter().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let installed = std::env::current_exe().unwrap();
+        let dev = dir.path().join("Dev Hub.exe");
+        std::fs::write(&dev, []).unwrap();
+        let personal = dir.path().join(SHORTCUT_NAME);
+        let shared = dir.path().join("shared.lnk");
+        apply(&new_link().unwrap(), &installed, &shared).unwrap();
+        let before = std::fs::read(&shared).unwrap();
+
+        create_at(&personal, &shared, &installed, &installed).unwrap();
+        assert_eq!(
+            create_at(&personal, &shared, &dev, &dev)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert!(!personal.exists());
+        assert_eq!(std::fs::read(&shared).unwrap(), before);
+    }
 }

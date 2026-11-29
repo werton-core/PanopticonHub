@@ -35,6 +35,7 @@ pub fn check_running_at(root: &Path) -> Result<(), String> {
 }
 
 pub const CLOSED_FOR_UPDATE: u32 = 0x5048_0001;
+const GAME_IMAGES: &[&str] = &["gmod.exe", "gmod_win64.exe", "hl2.exe", "shinri-trial.exe"];
 
 pub struct GameProcess {
     pid: u32,
@@ -42,84 +43,38 @@ pub struct GameProcess {
 }
 
 pub fn game_running(root: &Path) -> Result<bool, String> {
-    Ok(!processes_at(&[root], false, true)?.is_empty())
+    Ok(!processes_at(&[root], GAME_IMAGES, false, true)?.is_empty())
 }
 
-pub fn steam_running() -> io::Result<bool> {
-    use std::ffi::c_void;
-    type Handle = *mut c_void;
-    #[repr(C)]
-    struct Entry {
-        size: u32,
-        usage: u32,
-        pid: u32,
-        heap: usize,
-        module: u32,
-        threads: u32,
-        parent: u32,
-        priority: i32,
-        flags: u32,
-        name: [u16; 260],
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
-        fn Process32FirstW(handle: Handle, entry: *mut Entry) -> i32;
-        fn Process32NextW(handle: Handle, entry: *mut Entry) -> i32;
-    }
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(2, 0);
-        if snapshot as isize == -1 {
-            return Err(io::Error::last_os_error());
-        }
-        let snapshot = OwnedHandle::from_raw_handle(snapshot);
-        let mut entry: Entry = std::mem::zeroed();
-        entry.size = std::mem::size_of::<Entry>() as u32;
-        if Process32FirstW(snapshot.as_raw_handle(), &mut entry) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        loop {
-            let end = entry.name.iter().position(|c| *c == 0).unwrap_or(260);
-            let name = String::from_utf16_lossy(&entry.name[..end]).to_ascii_lowercase();
-            if name == "steam.exe" {
-                return Ok(true);
-            }
-            if Process32NextW(snapshot.as_raw_handle(), &mut entry) == 0 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() == Some(18) {
-                    return Ok(false);
-                }
-                return Err(error);
-            }
-        }
-    }
+pub fn steam_running(steam_root: &Path) -> Result<bool, String> {
+    Ok(!processes_at(&[steam_root], &["steam.exe"], false, true)?.is_empty())
 }
 
-/// Влияет ли игра на синхронизацию PID и закрытие. Ошибка перечисления — не «игра запущена».
-pub enum Activity {
-    Clear,
-    Running(Vec<GameProcess>),
-    Unverified(String),
-}
-
-pub fn activity(game_root: &Path) -> Activity {
+pub fn running_pid(
+    game_root: &Path,
+    managed: Option<u32>,
+    current: Option<u32>,
+) -> Result<Option<u32>, String> {
     let shinri = game_root.parent().map(|common| common.join("Shinri Trial Host"));
     let roots: Vec<&Path> = std::iter::once(game_root).chain(shinri.as_deref()).collect();
-    match processes_at(&roots, false, false) {
-        Ok(processes) if !processes.is_empty() => Activity::Running(processes),
-        Ok(_) => Activity::Clear,
-        Err(error) => Activity::Unverified(error),
-    }
+    let processes = processes_at(&roots, GAME_IMAGES, false, false)?;
+    let contains = |pid: &u32| processes.iter().any(|process| process.pid == *pid);
+    Ok(if managed.is_some() {
+        managed.filter(contains)
+    } else {
+        current.filter(contains).or_else(|| processes.first().map(|process| process.pid))
+    })
 }
 
 pub fn update_processes(game_root: &Path, closing: bool) -> Result<Vec<GameProcess>, String> {
     let shinri = game_root.parent().map(|common| common.join("Shinri Trial Host"));
     let roots: Vec<&Path> = std::iter::once(game_root).chain(shinri.as_deref()).collect();
-    processes_at(&roots, closing, !closing)
+    processes_at(&roots, GAME_IMAGES, closing, !closing)
 }
 
 fn processes_at(
     roots: &[&Path],
+    names: &[&str],
     closing: bool,
     stop_at_first: bool,
 ) -> Result<Vec<GameProcess>, String> {
@@ -173,10 +128,7 @@ fn processes_at(
         loop {
             let end = entry.name.iter().position(|c| *c == 0).unwrap_or(260);
             let name = String::from_utf16_lossy(&entry.name[..end]).to_ascii_lowercase();
-            if matches!(
-                name.as_str(),
-                "gmod.exe" | "gmod_win64.exe" | "hl2.exe" | "shinri-trial.exe"
-            ) {
+            if names.contains(&name.as_str()) {
                 let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
                 let mut process = OpenProcess(
                     if closing { access | PROCESS_TERMINATE } else { access },
@@ -223,10 +175,6 @@ fn processes_at(
 }
 
 impl GameProcess {
-    pub fn pid(&self) -> u32 {
-        self.pid
-    }
-
     fn running(&self) -> Result<bool, String> {
         match unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) } {
             WAIT_OBJECT_0 => Ok(false),
@@ -315,9 +263,10 @@ impl Client {
     }
 }
 
-pub fn find_client(executable: &Path) -> io::Result<Option<Client>> {
+pub fn find_client(executable: &Path, expected_pid: Option<u32>) -> io::Result<Option<Client>> {
     struct Search<'a> {
         executable: &'a str,
+        expected_pid: Option<u32>,
         client: Option<Client>,
     }
 
@@ -336,12 +285,15 @@ pub fn find_client(executable: &Path) -> io::Result<Option<Client>> {
         if unsafe { GetWindowThreadProcessId(window, &mut pid) } == 0 {
             return 1;
         }
+        let search = unsafe { &mut *(context as *mut Search<'_>) };
+        if search.expected_pid.is_some_and(|expected| expected != pid) {
+            return 1;
+        }
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid) };
         if handle.is_null() {
             return 1;
         }
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-        let search = unsafe { &mut *(context as *mut Search<'_>) };
         if process_image(&handle).is_ok_and(|image| normalize_windows_path(&image) == search.executable) {
             search.client = Some(Client { pid, handle });
             return 0;
@@ -350,7 +302,7 @@ pub fn find_client(executable: &Path) -> io::Result<Option<Client>> {
     }
 
     let executable = normalize_windows_path(&fs::canonicalize(executable)?.to_string_lossy());
-    let mut search = Search { executable: &executable, client: None };
+    let mut search = Search { executable: &executable, expected_pid, client: None };
     unsafe { EnumWindows(Some(find_window), (&mut search as *mut Search<'_>) as LPARAM) };
     Ok(search.client)
 }
@@ -413,5 +365,37 @@ mod tests {
         assert!(other.try_wait().unwrap().is_none());
         other.kill().unwrap();
         other.wait().unwrap();
+    }
+
+    #[test]
+    fn observed_pid_is_limited_to_the_configured_roots_and_managed_process() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("GarrysMod");
+        let other = temp.path().join("unrelated");
+        let source = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/ping.exe");
+        let start = |dir: &Path| {
+            fs::create_dir(dir).unwrap();
+            let exe = dir.join("gmod.exe");
+            fs::copy(&source, &exe).unwrap();
+            Command::new(exe)
+                .args(["-n", "3", "127.0.0.1"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(0x0800_0000)
+                .spawn()
+                .unwrap()
+        };
+        let mut game = start(&root);
+        let mut unrelated = start(&other);
+        assert_eq!(running_pid(&root, None, Some(unrelated.id())).unwrap(), Some(game.id()));
+        assert_eq!(running_pid(&root, Some(unrelated.id()), None).unwrap(), None);
+        let tracked = game.id();
+        assert_eq!(running_pid(&root, Some(tracked), None).unwrap(), Some(tracked));
+        game.kill().unwrap();
+        game.wait().unwrap();
+        assert_eq!(running_pid(&root, Some(tracked), Some(tracked)).unwrap(), None);
+        assert!(unrelated.try_wait().unwrap().is_none());
+        unrelated.kill().unwrap();
+        unrelated.wait().unwrap();
     }
 }

@@ -2,8 +2,8 @@
   'use strict';
   if (window.electron) return;
   var nextId = 1, pending = new Map(), listeners = new Map();
-  var invokeChannels = new Set(['store','localeChanged','openDialog','createShortcut','openLogsFolder','openHostFolder','getAppVersion','getProtocol','handleProtocol','passedChecks','checkRequirements','findSteam','isSteamDirectory','findGmod','isGmodDirectory','getGmodPid','startGmod','cancelGmodLaunch','checkStApiHealth','stApiGet','isHubWindowVisible','workshopPreview','workshopSubscribe','designLoad','designSave','designDraft','designPickAsset','designImport','designExport','designStyles','designSelectInitialStyle','updateCheck','updateInstall','updateGetMode','updateSetMode','updateCurrentVersion','closeGame','openBetaSettings','getLaunchMode','setLaunchMode']);
-  var eventChannels = new Set(['notify','hostIntegrityFailed','gmodLaunchState','gmodUpdatePid','hubUpdate','hubWindowVisible','stApiBaseUrlChanged','animatedBackgroundChanged','launchTimeout']);
+  var invokeChannels = new Set(['store','localeChanged','openDialog','createShortcut','openLogsFolder','openHostFolder','getAppVersion','getProtocol','handleProtocol','passedChecks','checkRequirements','findSteam','isSteamDirectory','findGmod','isGmodDirectory','getGmodPid','startGmod','cancelGmodLaunch','checkStApiHealth','stApiGet','isHubWindowVisible','workshopPreview','workshopSubscribe','designLoad','designSave','designDraft','designPickAsset','designImport','designExport','designStyles','designSelectInitialStyle','updateCheck','updateInstall','updateGetMode','updateSetMode','updateCurrentVersion','closeGame','openBetaSettings','getLaunchMode','setLaunchMode','getGameExitError']);
+  var eventChannels = new Set(['notify','hostIntegrityFailed','gmodLaunchState','gmodUpdatePid','hubUpdate','hubWindowVisible','stApiBaseUrlChanged','animatedBackgroundChanged','launchTimeout','gameExitError']);
   function transport(packet) {
     if (window.ipc && typeof window.ipc.postMessage === 'function') { window.ipc.postMessage(JSON.stringify(packet)); return; }
     if (window.chrome && chrome.webview && typeof chrome.webview.postMessage === 'function') { chrome.webview.postMessage(packet); return; }
@@ -68,5 +68,5 @@
   Object.defineProperty(window, 'electron', {value:Object.freeze(api),writable:false,configurable:false});
   Object.defineProperty(window, '__panopticonReceive', {value:receive,writable:false,configurable:false});
   if (window.chrome && chrome.webview && typeof chrome.webview.addEventListener === 'function') chrome.webview.addEventListener('message', function (event) { receive(event.data); });
-  window.addEventListener('beforeunload', function () { pending.forEach(function (operation) { operation.reject(new Error('Окно Hub закрыто.')); });pending.clear();listeners.clear(); });
+  window.addEventListener('pagehide', function (event) { if (!event.persisted) { pending.clear(); listeners.clear(); } });
 }());

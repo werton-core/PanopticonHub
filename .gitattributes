@@ -1,5 +1,6 @@
 tools/*.ps1 linguist-detectable=false
 tools/*.py linguist-detectable=false
-installer/** linguist-detectable=false
+installer/*.ps1 linguist-detectable=false
+*.nsi linguist-detectable=false
 *.rc linguist-detectable=false
 *.dlg linguist-detectable=false

@@ -12,7 +12,10 @@ use std::{
     },
     path::{Component, Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -47,7 +50,7 @@ const STATE: &str = ".panopticon-stock-session.json";
 const LAB_STATE: &str = ".panopticon-experimental-session.json";
 const LEGACY_LAB_STATE: &str = ".panopticon-renderlab-session.json";
 const LIMIT: u64 = 8 * 1024 * 1024;
-const STEAM_START_TIMEOUT: Duration = Duration::from_secs(60);
+const GAME_START_TIMEOUT: Duration = Duration::from_secs(60);
 
 // Восстановление прерванного сеанса после обновления со старых версий.
 const VIDEO_SETTINGS: *const u16 = w!("SOFTWARE\\Valve\\Source\\garrysmod\\Settings");
@@ -458,12 +461,59 @@ struct LaunchOptions {
     #[serde(default)]
     skip_loading_screen: bool,
     #[serde(default)]
-    launch_mode: String,
+    launch_mode: LaunchMode,
 }
 
-pub fn run(steam_root: &Path, game_root: &Path) -> Result<(), String> {
-    let LaunchOptions { workshop: plan, skip_loading_screen, launch_mode } = serde_json::from_reader(std::io::stdin().lock().take(LIMIT))
-        .map_err(|err| format!("Не удалось прочитать параметры запуска: {err}"))?;
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchMode {
+    #[default]
+    Steam,
+    Direct,
+}
+
+impl LaunchMode {
+    pub fn timeout_message(self) -> String {
+        let hint = match self {
+            Self::Steam => "Если Steam предложил вариант запуска, выберите 64-bit.",
+            Self::Direct => "Проверьте, что Steam запущен и игра установлена в ветке x86-64.",
+        };
+        format!(
+            "LAUNCH_TIMEOUT: Garry’s Mod не открыл окно за {} секунд. {hint}",
+            GAME_START_TIMEOUT.as_secs()
+        )
+    }
+}
+
+fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        Err("LAUNCH_CANCELLED".into())
+    } else {
+        Ok(())
+    }
+}
+
+pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), String> {
+    let input = std::io::stdin().take(LIMIT);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let options = if streaming {
+        let mut input = BufReader::new(input);
+        let mut options = String::new();
+        input.read_line(&mut options).map_err(|err| err.to_string())?;
+        let signal = cancel.clone();
+        thread::spawn(move || {
+            let mut command = String::new();
+            if matches!(input.read_line(&mut command), Ok(0) | Err(_)) || command.trim_end() == "CANCEL" {
+                signal.store(true, Ordering::Release);
+            }
+        });
+        serde_json::from_str(&options)
+    } else {
+        serde_json::from_reader(input)
+    };
+    let LaunchOptions { workshop: plan, skip_loading_screen, launch_mode } =
+        options.map_err(|err| format!("Не удалось прочитать параметры запуска: {err}"))?;
+    check_cancel(&cancel)?;
     let request = steam::inspect_launch(steam_root, game_root)?;
     game_profile::check_running_at(game_root)?;
     let root = ordinary(game_root, "garrysmod")?;
@@ -557,6 +607,7 @@ pub fn run(steam_root: &Path, game_root: &Path) -> Result<(), String> {
     for key in game_assets.values().copied().collect::<BTreeSet<_>>() {
         stage_media(&root, &mut session, key)?;
     }
+    check_cancel(&cancel)?;
     save_session(&journal, &session)?;
     let mut played = false;
     let result = (|| {
@@ -567,11 +618,12 @@ pub fn run(steam_root: &Path, game_root: &Path) -> Result<(), String> {
         if refreshed.build_id != request.build_id || refreshed.executable != request.executable {
             return Err("Steam обновил Garry’s Mod при подготовке. Запустите игру ещё раз.".into());
         }
+        check_cancel(&cancel)?;
         session.started = true;
         save_session(&journal, &session)?;
-        let _ = writeln!(std::io::stdout().lock(), "STATUS startingSteam");
-        let mut launcher = if launch_mode == "direct" {
-            if !game_profile::steam_running().map_err(|err| format!("Не удалось проверить Steam: {err}"))? {
+        let mut launcher = if launch_mode == LaunchMode::Direct {
+            let _ = writeln!(std::io::stdout().lock(), "STATUS startingGame");
+            if !game_profile::steam_running(steam_root)? {
                 return Err("STEAM_NOT_RUNNING: запустите Steam и войдите в аккаунт.".into());
             }
             Command::new(&request.executable)
@@ -584,6 +636,7 @@ pub fn run(steam_root: &Path, game_root: &Path) -> Result<(), String> {
                 .spawn()
                 .map_err(|err| format!("Не удалось запустить Garry’s Mod напрямую: {err}"))?
         } else {
+            let _ = writeln!(std::io::stdout().lock(), "STATUS startingSteam");
             Command::new(request.steam_root.join("steam.exe"))
                 .current_dir(&request.steam_root)
                 .args(["-applaunch", "4000", "-novid", "-panopticon-hub-session"])
@@ -595,25 +648,31 @@ pub fn run(steam_root: &Path, game_root: &Path) -> Result<(), String> {
                 .map_err(|err| format!("Не удалось передать запуск в Steam: {err}"))?
         };
         let _ = writeln!(std::io::stdout().lock(), "STATUS waitingGame");
-        let deadline = Instant::now() + STEAM_START_TIMEOUT;
+        let deadline = Instant::now() + GAME_START_TIMEOUT;
+        let expected_pid = (launch_mode == LaunchMode::Direct).then(|| launcher.id());
         let client = loop {
-            if let Some(client) = game_profile::find_client(&request.executable)
-                .map_err(|err| format!("Не удалось найти игровой процесс Steam: {err}"))?
+            if let Some(client) = game_profile::find_client(&request.executable, expected_pid)
+                .map_err(|err| format!("Не удалось найти окно Garry’s Mod: {err}"))?
             {
                 break client;
             }
-            if let Some(status) = launcher.try_wait().map_err(|err| err.to_string())? {
+            let exit = launcher.try_wait().map_err(|err| err.to_string())?;
+            if cancel.load(Ordering::Acquire) && launch_mode == LaunchMode::Direct {
+                if exit.is_none() {
+                    launcher.kill().and_then(|()| launcher.wait())
+                        .map_err(|err| format!("Не удалось отменить прямой запуск Garry’s Mod: {err}"))?;
+                }
+                return Err("LAUNCH_CANCELLED".into());
+            }
+            if let Some(status) = exit {
                 if !status.success() {
-                    return Err(format!("Steam завершил запрос запуска с ошибкой ({status})."));
+                    let process = if launch_mode == LaunchMode::Direct { "Garry’s Mod" } else { "Steam" };
+                    return Err(format!("{process} завершил запуск с ошибкой ({status})."));
                 }
             }
             if Instant::now() >= deadline {
-                let hint = if launch_mode == "direct" {
-                    "Проверьте, что Steam запущен и игра установлена в ветке x86-64."
-                } else {
-                    "Если Steam предложил вариант запуска, выберите 64-bit."
-                };
-                return Err(format!("LAUNCH_TIMEOUT: Garry’s Mod не открыл окно за 60 секунд. {hint}"));
+                let _ = writeln!(std::io::stdout().lock(), "STATUS launchTimeout");
+                return Err(launch_mode.timeout_message());
             }
             thread::sleep(Duration::from_millis(200));
         };
@@ -679,48 +738,64 @@ fn worker_error(line: &str, default: &str) -> String {
 
 pub fn start(
     req: &LaunchRequest, cancel: &AtomicBool, plan: MountPlan, skip_loading_screen: bool,
-    launch_mode: &str, on_status: &mut dyn FnMut(&str),
+    launch_mode: LaunchMode, on_status: &mut dyn FnMut(&str),
 ) -> Result<Game, String> {
-    if cancel.load(Ordering::Acquire) {
-        return Err("LAUNCH_CANCELLED".into());
-    }
+    check_cancel(cancel)?;
     let mut worker = Command::new(std::env::current_exe().map_err(|err| err.to_string())?)
         .arg("--stock-game-worker")
         .arg(&req.steam_root)
         .arg(&req.game_root)
+        .arg("stream")
         .creation_flags(0x08000000)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|err| err.to_string())?;
-    let input = worker.stdin.take().ok_or("Не удалось передать список Workshop.")?;
-    let options = LaunchOptions { workshop: plan, skip_loading_screen, launch_mode: launch_mode.to_owned() };
-    if let Err(error) = serde_json::to_writer(input, &options) {
+    let mut input = worker.stdin.take().ok_or("Не удалось передать список Workshop.")?;
+    let options = LaunchOptions { workshop: plan, skip_loading_screen, launch_mode };
+    let sent = serde_json::to_writer(&mut input, &options)
+        .map_err(|err| err.to_string())
+        .and_then(|()| writeln!(&mut input).map_err(|err| err.to_string()));
+    if let Err(error) = sent {
+        drop(input);
         let _ = worker.wait();
-        return Err(error.to_string());
+        return Err(error);
     }
     let mut output = BufReader::new(worker.stdout.take().ok_or("Нет ответа процесса запуска")?);
+    let line = thread::scope(|scope| {
+        let (done, wait) = mpsc::channel::<()>();
+        scope.spawn(move || loop {
+            if cancel.load(Ordering::Acquire) {
+                let _ = writeln!(&mut input, "CANCEL");
+                break;
+            }
+            if wait.recv_timeout(Duration::from_millis(100)) != Err(mpsc::RecvTimeoutError::Timeout) {
+                break;
+            }
+        });
+        let result = read_launch_reply(&mut output, on_status);
+        drop(done);
+        result
+    })?;
+    if let Some(Ok(pid)) = line.trim_end().strip_prefix("PID ").map(str::parse) {
+        return Ok(Game { pid, worker, output });
+    }
+    let _ = worker.wait();
+    Err(worker_error(&line, "Не удалось запустить Garry’s Mod."))
+}
+
+fn read_launch_reply(output: &mut impl BufRead, on_status: &mut dyn FnMut(&str)) -> Result<String, String> {
     let mut line = String::new();
     loop {
         line.clear();
-        let read = output.read_line(&mut line).map_err(|err| err.to_string())?;
-        if read == 0 { break; }
+        output.read_line(&mut line).map_err(|err| err.to_string())?;
         if let Some(status) = line.trim_end().strip_prefix("STATUS ") {
             on_status(status);
             continue;
         }
-        break;
+        return Ok(line);
     }
-    if let Some(Ok(pid)) = line.trim_end().strip_prefix("PID ").map(str::parse) {
-        return Ok(Game {
-            pid,
-            worker,
-            output,
-        });
-    }
-    let _ = worker.wait();
-    Err(worker_error(&line, "Не удалось запустить Garry’s Mod."))
 }
 
 #[cfg(test)]
@@ -734,12 +809,30 @@ mod tests {
         let options = LaunchOptions {
             workshop: MountPlan { allowed: vec![42], ..MountPlan::default() },
             skip_loading_screen: true,
-            launch_mode: "direct".into(),
+            launch_mode: LaunchMode::Direct,
         };
         let json = serde_json::to_vec(&options).unwrap();
         let received: LaunchOptions = serde_json::from_slice(&json).unwrap();
+        assert_eq!(received.launch_mode, LaunchMode::Direct);
         assert!(received.skip_loading_screen);
         assert_eq!(received.workshop.allowed, vec![42]);
+    }
+
+    #[test]
+    fn legacy_launch_options_default_to_steam() {
+        let options: LaunchOptions = serde_json::from_str(
+            r#"{"allowed":[],"blocked":[],"unavailable":[],"skip_loading_screen":false}"#,
+        ).unwrap();
+        assert_eq!(options.launch_mode, LaunchMode::Steam);
+    }
+
+    #[test]
+    fn worker_surfaces_timeout_before_the_cleanup_reply() {
+        let mut output = &b"STATUS startingGame\nSTATUS waitingGame\nSTATUS launchTimeout\nERR LAUNCH_TIMEOUT\n"[..];
+        let mut statuses = Vec::new();
+        let line = read_launch_reply(&mut output, &mut |status| statuses.push(status.to_owned())).unwrap();
+        assert_eq!(statuses, ["startingGame", "waitingGame", "launchTimeout"]);
+        assert_eq!(worker_error(&line, "fallback"), "LAUNCH_TIMEOUT");
     }
 
     #[test]

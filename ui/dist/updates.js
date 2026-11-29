@@ -25,7 +25,10 @@
             unavailable: 'Это обновление больше недоступно. Проверьте обновления ещё раз.',
             later: 'Позже',
             dontAsk: 'Больше не спрашивать',
+            dismiss: 'Закрыть',
+            retry: 'Повторить проверку',
             closeTitle: 'Закрыть игру?',
+            closeStandalone: 'Hub закроет Garry’s Mod. Несохранённый прогресс будет потерян.',
             closeBody: 'Чтобы установить обновление, нужно закрыть Garry’s Mod. Hub закроет игру сам. Несохранённый прогресс будет потерян.',
             closeCancel: 'Не сейчас',
             closeNow: 'Закрыть игру',
@@ -60,7 +63,10 @@
             unavailable: 'This update is no longer available. Check for updates again.',
             later: 'Later',
             dontAsk: 'Don’t ask again',
+            dismiss: 'Close',
+            retry: 'Check again',
             closeTitle: 'Close the game?',
+            closeStandalone: 'Hub will close Garry’s Mod. Unsaved progress will be lost.',
             closeBody: 'Garry’s Mod must be closed to install the update. Hub will close it for you. Unsaved progress will be lost.',
             closeCancel: 'Not now',
             closeNow: 'Close game',
@@ -95,7 +101,10 @@
             unavailable: 'Cette mise à jour n’est plus disponible. Relancez la recherche.',
             later: 'Plus tard',
             dontAsk: 'Ne plus demander',
+            dismiss: 'Fermer',
+            retry: 'Relancer la recherche',
             closeTitle: 'Fermer le jeu ?',
+            closeStandalone: 'Hub fermera Garry’s Mod. La progression non enregistrée sera perdue.',
             closeBody: 'Garry’s Mod doit être fermé pour installer la mise à jour. Hub le fermera pour vous. La progression non enregistrée sera perdue.',
             closeCancel: 'Pas maintenant',
             closeNow: 'Fermer le jeu',
@@ -123,7 +132,8 @@
         ['UPDATE_NOT_AVAILABLE', 'unavailable'],
     ]);
     let mode, modeError, version, release, settings, prompt;
-    let phase, savingMode = false, startupReady = false, startupChecked = false, backgroundOffer = false;
+    let phase, savingMode = false, startupReady = false, startupChecked = false;
+    let backgroundOffer = false, offerAfterCheck = false;
     let visible = false, running, launching = false;
     let gameRevision = 0, retryAfterGameRevision, gameSettleTimer;
 
@@ -189,11 +199,13 @@
             setText(prompt.notes, release?.body || '');
             prompt.notes.hidden = !release?.body;
             setText(prompt.label, labels.dontAsk);
-            setText(prompt.later, labels.later);
-            setText(prompt.install, labels.install);
+            const retry = prompt.manual && (phase === 'checkError' || phase === 'unavailable');
+            setText(prompt.later, prompt.manual ? labels.dismiss : labels.later);
+            setText(prompt.install, retry ? labels.retry : labels.install);
             prompt.checkbox.disabled = savingMode || busy();
-            prompt.later.disabled = savingMode || busy();
-            prompt.install.disabled = !canInstall();
+            prompt.later.disabled = savingMode || (prompt.manual ? phase === 'installing' || phase === 'started' : busy());
+            prompt.install.hidden = prompt.manual && !release && !retry;
+            prompt.install.disabled = !retry && !canInstall();
             const promptStatus = modeError || statusKey;
             showStatus(prompt.status, labels[promptStatus], promptStatus);
         }
@@ -225,13 +237,14 @@
         retryAfterGameRevision = undefined;
         release = undefined;
         phase = 'checking';
+        offerAfterCheck = background;
         render();
         try {
             const result = await native.invoke('updateCheck');
             if (result != null && (typeof result.version !== 'string' || !result.version)) throw new Error('Invalid update.');
             if (result) {
                 release = {version: result.version, body: typeof result.body === 'string' ? result.body : ''};
-                backgroundOffer = background && mode !== 'manual';
+                backgroundOffer = offerAfterCheck && mode !== 'manual';
             }
             phase = release ? 'available' : 'current';
         } catch (_) {
@@ -298,7 +311,8 @@
         return {viewport, section, title, label, modeControl, version, check: checkButton, releaseTitle, notes, status, modeStatus, install: installButton};
     }
 
-    function showPrompt() {
+    function showPrompt(manual = false) {
+        if (prompt) return;
         const dialog = element('dialog', 'modal pt-update-dialog no-drag-window');
         const head = element('header', 'modal-head');
         const title = element('h2', 'modal-title');
@@ -316,13 +330,15 @@
         choice.append(checkbox, label);
         const status = element('p', 'pt-update-status');
         status.setAttribute('role', 'status');
-        body.append(notes, choice, status);
+        if (manual) body.append(notes, status);
+        else body.append(notes, choice, status);
 
         async function choose(accept) {
-            if (busy() || savingMode) return;
+            if (savingMode || (accept ? busy() : prompt.later.disabled)) return;
             if (checkbox.checked && !(await saveMode('manual'))) return;
-            if (accept) await install();
-            else dialog.close();
+            if (!accept) dialog.close();
+            else if (manual && (phase === 'checkError' || phase === 'unavailable')) await check(false);
+            else await install();
         }
 
         const actions = element('footer', 'pt-update-actions');
@@ -340,14 +356,14 @@
             dialog.remove();
             render();
         }, {once: true});
-        prompt = {title, notes, label, checkbox, status, later, install: installButton};
+        prompt = {manual, title, notes, label, checkbox, status, later, install: installButton};
         render();
         document.body.append(dialog);
         dialog.showModal();
         title.focus({preventScroll: true});
     }
 
-    function showClosePrompt() {
+    function showClosePrompt(forUpdate = true) {
         if (document.querySelector('.pt-game-close-dialog')) return;
         const labels = copy[document.documentElement.lang.toLowerCase().split('-')[0]] || copy.en;
         const dialog = element('dialog', 'modal pt-update-dialog pt-game-close-dialog no-drag-window');
@@ -401,20 +417,31 @@
         });
         dialog.addEventListener('close', () => {
             dialog.remove();
-            if (!closed) return;
+            if (!closed || !forUpdate) return;
             clearTimeout(gameSettleTimer);
             gameSettleTimer = undefined;
             phase = 'available';
             void install();
         }, {once: true});
         setText(title, labels.closeTitle);
-        setText(text, labels.closeBody);
+        setText(text, forUpdate ? labels.closeBody : labels.closeStandalone);
         cancel.textContent = labels.closeCancel;
         confirm.textContent = labels.closeNow;
         document.body.append(dialog);
         dialog.showModal();
         title.focus({preventScroll: true});
     }
+
+    window.panopticonCheckUpdates = function () {
+        if (prompt) return;
+        offerAfterCheck = backgroundOffer = false;
+        showPrompt(true);
+        if (!busy()) {
+            void check(false);
+        }
+    };
+
+    window.panopticonCloseGame = () => showClosePrompt(false);
 
     function tryBackground() {
         if (!startupReady || !mode || savingMode || !visible || document.hidden || running !== false || launching

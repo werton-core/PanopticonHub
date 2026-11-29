@@ -185,13 +185,9 @@
 
 .pt-design:not([open]) { display: none; }
 
-.pt-design::backdrop {
-    background: #000000b8;
-    backdrop-filter: blur(11px);
-}
-
+.pt-design::backdrop,
 .modal-dim:has(.m-settings) {
-    backdrop-filter: blur(11px);
+    background: #000000d9;
 }
 
 .pt-design-tools,
