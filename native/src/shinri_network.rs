@@ -161,8 +161,42 @@ fn subnet(ip: Ipv4Addr, cidr: &str) -> Option<bool> {
     Some((u32::from(ip) & mask) == (u32::from(network) & mask))
 }
 fn node_allowed(body: &[u8], ip: Ipv4Addr) -> Result<bool, String> {
+    let registry = registry_from(body)?;
+    Ok(registry.allows(ip))
+}
+
+#[derive(Default)]
+struct Registry {
+    nodes: Vec<Ipv4Addr>,
+    cidrs: Vec<(Ipv4Addr, u8)>,
+}
+
+impl Registry {
+    fn allows(&self, ip: Ipv4Addr) -> bool {
+        self.nodes.contains(&ip)
+            || self
+                .cidrs
+                .iter()
+                .any(|(network, prefix)| subnet(ip, &format!("{network}/{prefix}")) == Some(true))
+    }
+
+    fn merge(&mut self, other: Registry) {
+        for node in other.nodes {
+            if !self.nodes.contains(&node) {
+                self.nodes.push(node);
+            }
+        }
+        for cidr in other.cidrs {
+            if !self.cidrs.contains(&cidr) {
+                self.cidrs.push(cidr);
+            }
+        }
+    }
+}
+
+fn registry_from(body: &[u8]) -> Result<Registry, String> {
     let root: Value =
-        serde_json::from_slice(body).map_err(|_| "Некорректный реестр узлов Shinri.")?;
+        serde_json::from_slice(body).map_err(|_| "Некорректный реестр узлов Shinri.".to_string())?;
     if root["success"] != true {
         return Err("Реестр узлов Shinri сообщил об ошибке.".into());
     }
@@ -175,75 +209,90 @@ fn node_allowed(body: &[u8], ip: Ipv4Addr) -> Result<bool, String> {
     if nodes.len() + networks.len() > 4096 {
         return Err("Реестр Shinri слишком велик.".into());
     }
-    if nodes.iter().any(|node| {
-        node["ipAddress"]
-            .as_str()
-            .and_then(|v| v.parse::<Ipv4Addr>().ok())
-            == Some(ip)
-    }) {
-        return Ok(true);
+    let mut registry = Registry::default();
+    for node in nodes {
+        if let Some(ip) = node["ipAddress"].as_str().and_then(|v| v.parse::<Ipv4Addr>().ok()) {
+            registry.nodes.push(ip);
+        }
     }
-    Ok(networks.iter().any(|network| {
+    for network in networks {
         let Some(cidr) = network["cidr"].as_str() else {
-            return false;
+            continue;
         };
         if cidr.contains('/') {
-            return subnet(ip, cidr) == Some(true);
+            if let Some((network, prefix)) = cidr.split_once('/') {
+                if let (Ok(network), Ok(prefix)) = (network.parse::<Ipv4Addr>(), prefix.parse::<u8>()) {
+                    if prefix <= 32 {
+                        registry.cidrs.push((network, prefix));
+                    }
+                }
+            }
+        } else if let Some(address) = network["ipAddress"].as_str() {
+            if let Ok(address) = address.parse::<Ipv4Addr>() {
+                if let Ok(prefix) = cidr.parse::<u8>() {
+                    if prefix <= 32 {
+                        registry.cidrs.push((address, prefix));
+                    }
+                }
+            }
         }
-        // Совместимость со схемой {ipAddress, cidr: "24"} из старого клиента.
-        network["ipAddress"]
-            .as_str()
-            .is_some_and(|address| subnet(ip, &format!("{address}/{cidr}")) == Some(true))
-    }))
+    }
+    Ok(registry)
 }
 
 struct NodeCache {
     fetched: Instant,
-    body: Vec<u8>,
+    registry: Registry,
 }
 static NODES: Mutex<Option<NodeCache>> = Mutex::new(None);
-fn guard(address: SocketAddrV4, cancel: &AtomicBool) -> Result<(), String> {
+fn guard(address: SocketAddrV4, cancel: &AtomicBool) -> Result<bool, String> {
     if let Some(cache) = NODES
         .lock()
         .map_err(|_| "Реестр Shinri недоступен.")?
         .as_ref()
     {
-        if cache.fetched.elapsed() < Duration::from_secs(300) {
-            return if node_allowed(&cache.body, *address.ip())? {
-                Ok(())
-            } else {
-                Err("Сервер не входит в реестр узлов Shinri. Выключите идентификатор для обычного подключения.".into())
-            };
+        if cache.fetched.elapsed() < Duration::from_secs(300) && cache.registry.allows(*address.ip()) {
+            return Ok(true);
         }
     }
     let mut last = "Реестр Shinri недоступен.".to_string();
+    let mut merged = Registry::default();
+    let mut any = false;
     for host in NODES_HOSTS {
         check(cancel)?;
         match get(host, "/nodes", 1024 * 1024, cancel) {
             Ok(body) => {
-                let allowed = match node_allowed(&body, *address.ip()) {
+                let registry = match registry_from(&body) {
                     Ok(value) => value,
                     Err(error) => {
                         last = error;
                         continue;
                     }
                 };
-                *NODES.lock().map_err(|_| "Реестр Shinri недоступен.")? = Some(NodeCache {
-                    fetched: Instant::now(),
-                    body,
-                });
-                return if allowed {
-                    Ok(())
-                } else {
-                    Err("Сервер не входит в реестр узлов Shinri. Выключите идентификатор для обычного подключения.".into())
-                };
+                let allowed = registry.allows(*address.ip());
+                merged.merge(registry);
+                any = true;
+                if allowed {
+                    *NODES.lock().map_err(|_| "Реестр Shinri недоступен.")? = Some(NodeCache {
+                        fetched: Instant::now(),
+                        registry: merged,
+                    });
+                    return Ok(true);
+                }
             }
             Err(error) => last = error,
         }
     }
-    Err(last)
+    if any {
+        *NODES.lock().map_err(|_| "Реестр Shinri недоступен.")? = Some(NodeCache {
+            fetched: Instant::now(),
+            registry: merged,
+        });
+        Err("Сервер не входит в реестр узлов Shinri. Выключите идентификатор для обычного подключения.".into())
+    } else {
+        Err(last)
+    }
 }
-
 fn info_hash(bytes: &[u8]) -> Result<Option<String>, String> {
     let mut data = bytes
         .strip_prefix(b"\xff\xff\xff\xffI")
@@ -471,7 +520,7 @@ fn pack(root: &Path, hash: &str, cancel: &AtomicBool) -> Result<(), String> {
 struct Job {
     id: u64,
     cancel: Arc<AtomicBool>,
-    task: JoinHandle<Result<Option<String>, String>>,
+    task: JoinHandle<Result<(bool, Option<String>), String>>,
 }
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
 static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -528,14 +577,16 @@ pub fn start(address: &str, root: PathBuf, shinri: bool) -> Result<Value, String
     let task = thread::Builder::new()
         .name("Shinri preparation".into())
         .spawn(move || {
-            guard(address, &worker_cancel)?;
+            if !guard(address, &worker_cancel)? {
+                return Ok((false, None));
+            }
             check(&worker_cancel)?;
             let hash = query(address, &worker_cancel)?;
             if let Some(hash) = &hash {
                 pack(&root, hash, &worker_cancel)?;
             }
             check(&worker_cancel)?;
-            Ok(hash)
+            Ok((true, hash))
         })
         .map_err(|error| format!("Не удалось начать подготовку подключения: {error}"))?;
     *job = Some(Job { id, cancel, task });
@@ -703,7 +754,7 @@ mod tests {
     }
     #[test]
     fn cancelled_completed_job_cannot_return_ready() {
-        let task = thread::spawn(|| Ok(None));
+        let task = thread::spawn(|| Ok((true, None)));
         while !task.is_finished() {
             thread::yield_now();
         }

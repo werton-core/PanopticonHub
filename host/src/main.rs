@@ -12,7 +12,7 @@ mod workshop;
 use hub_backend::{Action, Backend, Event as BackendEvent, WindowCommand};
 use serde_json::{json, Value};
 use std::{
-    ffi::OsStr,
+    env, ffi::OsStr, fs,
     io::{BufRead, BufReader},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
@@ -111,7 +111,7 @@ enum Work {
     Progress(Value),
     WorkshopPrepared,
     GameFinished(Result<(), String>),
-    UpdateGameClosed(u64, bool, Result<Vec<game_profile::GameProcess>, String>),
+    UpdateGameClosed(u64, bool, bool, Result<Vec<game_profile::GameProcess>, String>),
     UpdateChecked(u64, Result<Option<updates::Update>, String>),
     UpdateDownloaded(u64, updates::Installation, Result<updates::VerifiedSetup, String>),
 }
@@ -119,12 +119,61 @@ enum Work {
 fn send_ui(proxy: &EventLoopProxy<Ui>, event: Ui) {
     let _ = proxy.send_event(event);
 }
+/// Диагностический лог хоста: включается переменной PANOPTICON_DEBUG_LOG=<путь к файлу>.
+/// Пишет только при её наличии; в обычной сборке ничего не делает.
+fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let path = env::var_os("PANOPTICON_DEBUG_LOG");
+        if let Some(path) = path {
+            use std::io::Write;
+            if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+                let _ = writeln!(file, "[PANIC] {} at {}", info, info.location().map(|l| l.to_string()).unwrap_or_default());
+            }
+        }
+        default(info);
+    }));
+}
+fn dlog(line: impl AsRef<str>) {
+    let Some(path) = env::var_os("PANOPTICON_DEBUG_LOG") else {
+        return;
+    };
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "[{stamp}] {}", line.as_ref());
+    }
+}
 fn answer(id: u64, result: Answer) -> Value {
     match result {
         Ok(Some(v)) => json!({"kind":"result","id":id,"ok":true,"value":v}),
         Ok(None) => json!({"kind":"result","id":id,"ok":true,"isUndefined":true}),
         Err(e) => json!({"kind":"result","id":id,"ok":false,"error":{"message":e}}),
     }
+}
+fn launch_mode_path() -> Result<PathBuf, String> {
+    let root = env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA недоступен")?;
+    Ok(PathBuf::from(root).join("PanopticonHub").join("launch-mode.json"))
+}
+fn read_launch_mode() -> String {
+    let Ok(path) = launch_mode_path() else { return "steam".into() };
+    let Ok(text) = fs::read_to_string(path) else { return "steam".into() };
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::String(mode)) if mode == "direct" => "direct".into(),
+        _ => "steam".into(),
+    }
+}
+fn write_launch_mode(mode: &str) -> Result<(), String> {
+    if mode != "steam" && mode != "direct" {
+        return Err("Некорректный режим запуска".into());
+    }
+    let path = launch_mode_path()?;
+    fs::create_dir_all(path.parent().ok_or("Некорректный путь настроек")?)
+        .map_err(|error| error.to_string())?;
+    fs::write(path, json!(mode).to_string()).map_err(|error| error.to_string())
 }
 fn dispatch(web: &WebView, packet: &Value) {
     let _ = web.evaluate_script(&format!("window.__panopticonReceive?.({packet});"));
@@ -368,7 +417,39 @@ fn actor(
     let mut waiting_for_cleanup = None;
     let mut cleanup_error = None;
     let mut force_targets = None;
-    for work in rx {
+    let sync_game_pid = |backend: &mut Backend, launching: bool| {
+        if launching {
+            return;
+        }
+        dlog("pid-sync: start");
+        let Ok((_, game)) = backend.steam_paths() else {
+            return;
+        };
+        let running = match game_profile::activity(&game) {
+            game_profile::Activity::Running(processes) => processes.first().map(|process| process.pid()),
+            _ => None,
+        };
+        let current = backend
+            .invoke("getGmodPid", &json!([]))
+            .ok()
+            .flatten();
+        let current = current.as_ref().and_then(|value| value.as_u64()).map(|pid| pid as u32);
+        if current != running {
+            dlog(format!("pid: {current:?} -> {running:?}"));
+            backend.set_game_pid(running);
+        }
+        dlog("pid-sync: done");
+    };
+    sync_game_pid(&mut backend, busy.is_some());
+    loop {
+        let work = match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(work) => work,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                sync_game_pid(&mut backend, busy.is_some());
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
         let packet = match work {
             Work::DesignFile(id, dialog, path) => {
                 send_ui(&proxy, Ui::Push(answer(id, dialog.finish(path))));
@@ -383,15 +464,27 @@ fn actor(
                 continue;
             }
             Work::Progress(v) => {
+                dlog(format!("work: progress {}", v));
                 if v.is_null() {
                     busy = None;
                     backend.set_launch_state(None)
                 } else {
-                    backend.set_launch_state(Some(v))
+                    // Бандл знает только waitingSteam / downloadingContent / launching.
+                    // Служебные фазы хоста уходят ему как launching + detail,
+                    // чтобы родная панель «Запуск…» не исчезала между этапами.
+                    let mut state = v.clone();
+                    if let Some(phase) = state["phase"].as_str().map(str::to_owned) {
+                        if !matches!(phase.as_str(), "waitingSteam" | "downloadingContent" | "launching") {
+                            state["detail"] = json!(phase);
+                            state["phase"] = json!("launching");
+                        }
+                    }
+                    backend.set_launch_state(Some(state))
                 }
                 continue;
             }
             Work::Pid(n) => {
+                dlog(format!("work: pid {n:?}"));
                 backend.set_game_pid(n);
                 continue;
             }
@@ -410,7 +503,7 @@ fn actor(
                 }
                 continue;
             }
-            Work::UpdateGameClosed(id, force, result) => {
+            Work::UpdateGameClosed(id, force, managed, result) => {
                 closing_game = false;
                 let error = cleanup_error.take();
                 let result = result.and_then(|remaining| {
@@ -426,7 +519,7 @@ fn actor(
                     Ok(false)
                 });
                 match result {
-                    Ok(true) if game_tracked(&mut backend) => {
+                    Ok(true) if managed && game_tracked(&mut backend) => {
                         waiting_for_cleanup = Some(id);
                     }
                     result => {
@@ -469,6 +562,9 @@ fn actor(
         let channel = packet["channel"].as_str().unwrap_or("");
         let args = &packet["args"];
         let id = packet["id"].as_u64().unwrap_or(0);
+        if matches!(channel, "startGmod" | "cancelGmodLaunch" | "closeGame" | "getGmodPid" | "setLaunchMode" | "getLaunchMode") {
+            dlog(format!("ipc {channel} id={id} args={args}"));
+        }
         if packet["kind"] == "send" {
             if let Ok(actions) = backend.send(channel, args) {
                 for a in actions {
@@ -612,7 +708,26 @@ fn actor(
                 } else if busy.is_some() {
                     Err("UPDATE_GAME_LAUNCHING".into())
                 } else if checked_update.is_none() || updates::Installation::from_receipt(&receipt).is_none() {
-                    Err("UPDATE_NOT_AVAILABLE".into())
+                    let force = args[0]["force"] == Value::Bool(true);
+                    match backend.steam_paths()
+                        .and_then(|(_, game)| game_profile::update_processes(&game, force))
+                        .map_err(|_| "UPDATE_GAME_UNVERIFIED".to_string())
+                    {
+                        Err(error) => Err(error),
+                        Ok(processes) if processes.is_empty() => {
+                            backend.set_game_pid(None);
+                            Ok(Some(json!({"closed": true})))
+                        }
+                        Ok(processes) => {
+                            let reply = tx.clone();
+                            let timeout = Duration::from_secs(if force { 5 } else { 8 });
+                            thread::spawn(move || {
+                                let result = game_profile::close(processes, force, timeout);
+                                let _ = reply.send(Work::UpdateGameClosed(id, force, false, result));
+                            });
+                            continue;
+                        }
+                    }
                 } else {
                     let force = args[0]["force"] == Value::Bool(true);
                     let previous = force_targets.take();
@@ -631,7 +746,7 @@ fn actor(
                             let timeout = Duration::from_secs(if force { 5 } else { 8 });
                             thread::spawn(move || {
                                 let result = game_profile::close(processes, force, timeout);
-                                let _ = reply.send(Work::UpdateGameClosed(id, force, result));
+                                let _ = reply.send(Work::UpdateGameClosed(id, force, true, result));
                             });
                             continue;
                         }
@@ -639,12 +754,19 @@ fn actor(
                 }
             }
             "startGmod" if update_started || closing_game || waiting_for_cleanup.is_some() => Err("UPDATE_BUSY".into()),
-            "startGmod" if busy.is_some() => Err("Запуск игры уже выполняется.".into()),
+            "startGmod" if busy.is_some() => {
+                dlog("startGmod refused: busy");
+                Err("Запуск игры уже выполняется.".into())
+            }
             "startGmod" => match backend.steam_paths() {
-                Err(e) => Err(e),
+                Err(e) => {
+                    dlog(format!("startGmod: steam_paths error {e}"));
+                    Err(e)
+                }
                 Ok((steam, game)) => {
                     force_targets = None;
-                    backend.set_launch_state(Some(json!({"phase":"launching"})));
+                    dlog(format!("startGmod: id={id} steam={} game={}", steam.display(), game.display()));
+                    backend.set_launch_state(Some(json!({"phase":"checkingSteam"})));
                     let cancel = Arc::new(AtomicBool::new(false));
                     busy = Some(cancel.clone());
                     let p = proxy.clone();
@@ -664,6 +786,7 @@ fn actor(
                     let setup = backend.invoke("store", &json!(["get", "workshopOnboarding"]))?;
                     let workshop_pending = setup.as_ref().and_then(Value::as_str) == Some("pending");
                     let prepare_panopticon = panopticon_enabled && setup.as_ref().and_then(Value::as_str) == Some("prepare");
+                    let launch_mode = read_launch_mode();
                     thread::spawn(move || {
                         let result = (|| {
                             if stopping.load(Ordering::Acquire) {
@@ -674,18 +797,33 @@ fn actor(
                             let req = prepare_branch(&steam, &game, &cancel, &p)?;
                             if preview_after_update { return Err("WORKSHOP_PREVIEW_READY".into()); }
                             game_profile::check_running_at(&req.game_root)?;
+                            send_ui(&p, Ui::Progress(json!({"phase":"checkingContent"})));
                             let plan = preload_content(&req, prepare_panopticon, filter, &cancel, &p)?;
                             if prepare_panopticon { send_ui(&p, Ui::WorkshopPrepared); }
                             if !plan.unavailable.is_empty() {
                                 send_ui(&p, Ui::Push(json!({"kind":"event","channel":"notify","args":["error",{"content":
                                     format!("Steam Workshop не предоставил часть аддонов Panopticon Trial: {:?}.", plan.unavailable)}]})));
                             }
-                            send_ui(&p, Ui::Progress(json!({"phase":"launching"})));
+                            send_ui(&p, Ui::Progress(json!({"phase":"preparingFiles"})));
                             if stopping.load(Ordering::Acquire) {
                                 return Err("LAUNCH_CANCELLED".into());
                             }
-                            game::start(&req, &cancel, plan, skip_loading_screen)
+                            let proxy_status = p.clone();
+                            let mut on_status = move |status: &str| {
+                                dlog(format!("worker status: {status}"));
+                                send_ui(&proxy_status, Ui::Progress(json!({"phase": status})));
+                            };
+                            game::start(&req, &cancel, plan, skip_loading_screen, &launch_mode, &mut on_status)
                         })();
+                        dlog(match &result {
+                            Ok(game) => format!("worker result: Ok(pid={})", game.id()),
+                            Err(error) => format!("worker result: Err({error})"),
+                        });
+                        if let Err(error) = &result {
+                            if error.starts_with("LAUNCH_TIMEOUT") {
+                                send_ui(&p, Ui::Push(json!({"kind":"event","channel":"launchTimeout","args":[{"message":error.clone()}]})));
+                            }
+                        }
                         send_ui(&p, Ui::Game(id, result, minimize, restore));
                     });
                     continue;
@@ -695,6 +833,16 @@ fn actor(
                 if let Some(c) = &busy {
                     c.store(true, Ordering::Release);
                 }
+                Ok(None)
+            }
+            "getLaunchMode" => Ok(Some(json!(read_launch_mode()))),
+            "setLaunchMode" => {
+                let mode = args.as_array().and_then(|items| items.first()).and_then(Value::as_str).ok_or("Некорректный режим запуска")?;
+                write_launch_mode(mode)?;
+                Ok(None)
+            }
+            "openBetaSettings" => {
+                shell::open(OsStr::new("steam://gameproperties/4000/betas"))?;
                 Ok(None)
             }
             "createShortcut" | "openHostFolder" | "openLogsFolder" | "handleProtocol" => {
@@ -777,12 +925,22 @@ fn open_web(win: &Window, proxy: &EventLoopProxy<Ui>) -> Result<WebView, String>
     let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Отсутствует LOCALAPPDATA")?)
         .join("PanopticonHub/WebView2");
     let mut context = WebContext::new(Some(dir));
-    let web = WebViewBuilder::new_with_web_context(&mut context)
+    let mut builder = WebViewBuilder::new_with_web_context(&mut context);
+    // Диагностика (только при PANOPTICON_DEBUG_LOG): DevTools WebView2 на порту из PANOPTICON_DEBUG_PORT.
+    if let (Ok(port), true) = (env::var("PANOPTICON_DEBUG_PORT"), env::var_os("PANOPTICON_DEBUG_LOG").is_some()) {
+        if port.chars().all(|c| c.is_ascii_digit()) {
+            builder = builder.with_additional_browser_args(format!(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port={port}"
+            ));
+        }
+    }
+    let web = builder
         .with_https_scheme(true)
         .with_background_color((11, 10, 9, 255))
         .with_autoplay(true)
         .with_custom_protocol("panopticon".into(), |_, req| assets::serve(req))
         .with_ipc_handler(move |request| {
+            dlog(format!("webview ipc: len={} uri={}", request.body().len(), request.uri()));
             if request.body().len() > 65536 || !addr(&request.uri().to_string()) {
                 return;
             }
@@ -823,7 +981,7 @@ fn run_window(
             match open_web(win, proxy) {
                 Ok(view) => *web = Some(view),
                 Err(err) => {
-                    shell::error(&err);
+                    std::thread::spawn(move || shell::error(&err));
                     return;
                 }
             }
@@ -948,7 +1106,7 @@ fn run() -> Result<(), String> {
     let worker_tx = tx.clone();
     thread::spawn(move || {
         if let Err(err) = actor(rx, worker_proxy.clone(), stop, worker_tx) {
-            shell::error(&err);
+            std::thread::spawn(move || shell::error(&err));
             send_ui(&worker_proxy, Ui::Quit)
         }
     });
@@ -958,8 +1116,8 @@ fn run() -> Result<(), String> {
     ev.run(move|event,_,control|{
         let _keep=(&tray,&_lock);*control=ControlFlow::Wait;
         match event{
-            Event::UserEvent(Ui::Ipc(v))=>{let _=tx.send(Work::Ipc(v));}
-            Event::UserEvent(Ui::Push(v))=>{if let Some(view)=&web {dispatch(view,&v)}}
+            Event::UserEvent(Ui::Ipc(v))=>{dlog("loop: Ui::Ipc -> actor"); let _=tx.send(Work::Ipc(v));}
+            Event::UserEvent(Ui::Push(v))=>{dlog(format!("loop: Ui::Push web={}", web.is_some())); if let Some(view)=&web {dispatch(view,&v)}}
             Event::UserEvent(Ui::Show)=>{run_window(true,&win,&mut web,&proxy,&tx,&tray);}
             Event::UserEvent(Ui::Quit)|Event::WindowEvent{event:WindowEvent::CloseRequested,..}=>*control=ControlFlow::Exit,
             Event::UserEvent(Ui::Pick(id,default))=>{
@@ -985,6 +1143,7 @@ fn run() -> Result<(), String> {
             Event::UserEvent(Ui::Progress(v))=>{let _=tx.send(Work::Progress(v));}
             Event::UserEvent(Ui::WorkshopPrepared)=>{let _=tx.send(Work::WorkshopPrepared);}
             Event::UserEvent(Ui::Game(id,result,minimize,restore))=>{
+                dlog(format!("Ui::Game id={id} minimize={minimize} restore={restore} ok={}", result.is_ok()));
                 if let Ok(child)=&result { let _=tx.send(Work::Pid(Some(child.id()))); }
                 let _=tx.send(Work::Progress(Value::Null));
                 match result {
@@ -1003,7 +1162,9 @@ fn run() -> Result<(), String> {
             Event::UserEvent(Ui::GameClosed(result))=>{
                 let _=tx.send(Work::GameFinished(result.clone()));
                 if active_game.take()==Some(true) {run_window(true,&win,&mut web,&proxy,&tx,&tray);}
-                if let Err(error)=result {shell::error(&error);}
+                if let Err(error)=result {
+                    std::thread::spawn(move || shell::error(&error));
+                }
             }
             Event::WindowEvent{event:WindowEvent::Focused(true),..} if web.is_none() && win.is_visible()=>{
                 run_window(true,&win,&mut web,&proxy,&tx,&tray);
@@ -1029,6 +1190,7 @@ fn run() -> Result<(), String> {
     });
 }
 fn main() {
+    install_panic_hook();
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result = match args.as_slice() {
         [] => run(),

@@ -3,3 +3,8 @@
 
 /tests/
 /tools/ui-bridge-test.mjs
+
+node_modules/
+*.log
+.zwork/
+*.md

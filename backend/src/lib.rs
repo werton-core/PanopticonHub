@@ -273,6 +273,9 @@ impl Backend {
     pub fn emit_notification(&self, level: &str, options: Value) {
         self.emit("notify", vec![json!(level), options], vec![]);
     }
+    pub fn emit_event(&self, channel: &str, value: Value) {
+        self.emit(channel, vec![value], vec![]);
+    }
     pub fn settings_path(&self) -> &Path {
         self.store.path()
     }

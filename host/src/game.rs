@@ -457,10 +457,12 @@ struct LaunchOptions {
     workshop: MountPlan,
     #[serde(default)]
     skip_loading_screen: bool,
+    #[serde(default)]
+    launch_mode: String,
 }
 
 pub fn run(steam_root: &Path, game_root: &Path) -> Result<(), String> {
-    let LaunchOptions { workshop: plan, skip_loading_screen } = serde_json::from_reader(std::io::stdin().lock().take(LIMIT))
+    let LaunchOptions { workshop: plan, skip_loading_screen, launch_mode } = serde_json::from_reader(std::io::stdin().lock().take(LIMIT))
         .map_err(|err| format!("Не удалось прочитать параметры запуска: {err}"))?;
     let request = steam::inspect_launch(steam_root, game_root)?;
     game_profile::check_running_at(game_root)?;
@@ -567,15 +569,32 @@ pub fn run(steam_root: &Path, game_root: &Path) -> Result<(), String> {
         }
         session.started = true;
         save_session(&journal, &session)?;
-        let mut launcher = Command::new(request.steam_root.join("steam.exe"))
-            .current_dir(&request.steam_root)
-            .args(["-applaunch", "4000", "-novid", "-panopticon-hub-session"])
-            .creation_flags(0x08000000)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|err| format!("Не удалось передать запуск в Steam: {err}"))?;
+        let _ = writeln!(std::io::stdout().lock(), "STATUS startingSteam");
+        let mut launcher = if launch_mode == "direct" {
+            if !game_profile::steam_running().map_err(|err| format!("Не удалось проверить Steam: {err}"))? {
+                return Err("STEAM_NOT_RUNNING: запустите Steam и войдите в аккаунт.".into());
+            }
+            Command::new(&request.executable)
+                .current_dir(game_root)
+                .args(["-steam", "-game", "garrysmod", "-novid", "-panopticon-hub-session"])
+                .creation_flags(0x08000000)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| format!("Не удалось запустить Garry’s Mod напрямую: {err}"))?
+        } else {
+            Command::new(request.steam_root.join("steam.exe"))
+                .current_dir(&request.steam_root)
+                .args(["-applaunch", "4000", "-novid", "-panopticon-hub-session"])
+                .creation_flags(0x08000000)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| format!("Не удалось передать запуск в Steam: {err}"))?
+        };
+        let _ = writeln!(std::io::stdout().lock(), "STATUS waitingGame");
         let deadline = Instant::now() + STEAM_START_TIMEOUT;
         let client = loop {
             if let Some(client) = game_profile::find_client(&request.executable)
@@ -589,7 +608,12 @@ pub fn run(steam_root: &Path, game_root: &Path) -> Result<(), String> {
                 }
             }
             if Instant::now() >= deadline {
-                return Err("Steam не открыл окно Garry’s Mod (64-bit). Если Steam предложил вариант запуска, выберите 64-bit.".into());
+                let hint = if launch_mode == "direct" {
+                    "Проверьте, что Steam запущен и игра установлена в ветке x86-64."
+                } else {
+                    "Если Steam предложил вариант запуска, выберите 64-bit."
+                };
+                return Err(format!("LAUNCH_TIMEOUT: Garry’s Mod не открыл окно за 60 секунд. {hint}"));
             }
             thread::sleep(Duration::from_millis(200));
         };
@@ -653,7 +677,10 @@ fn worker_error(line: &str, default: &str) -> String {
         .to_owned()
 }
 
-pub fn start(req: &LaunchRequest, cancel: &AtomicBool, plan: MountPlan, skip_loading_screen: bool) -> Result<Game, String> {
+pub fn start(
+    req: &LaunchRequest, cancel: &AtomicBool, plan: MountPlan, skip_loading_screen: bool,
+    launch_mode: &str, on_status: &mut dyn FnMut(&str),
+) -> Result<Game, String> {
     if cancel.load(Ordering::Acquire) {
         return Err("LAUNCH_CANCELLED".into());
     }
@@ -668,14 +695,23 @@ pub fn start(req: &LaunchRequest, cancel: &AtomicBool, plan: MountPlan, skip_loa
         .spawn()
         .map_err(|err| err.to_string())?;
     let input = worker.stdin.take().ok_or("Не удалось передать список Workshop.")?;
-    let options = LaunchOptions { workshop: plan, skip_loading_screen };
+    let options = LaunchOptions { workshop: plan, skip_loading_screen, launch_mode: launch_mode.to_owned() };
     if let Err(error) = serde_json::to_writer(input, &options) {
         let _ = worker.wait();
         return Err(error.to_string());
     }
     let mut output = BufReader::new(worker.stdout.take().ok_or("Нет ответа процесса запуска")?);
     let mut line = String::new();
-    output.read_line(&mut line).map_err(|err| err.to_string())?;
+    loop {
+        line.clear();
+        let read = output.read_line(&mut line).map_err(|err| err.to_string())?;
+        if read == 0 { break; }
+        if let Some(status) = line.trim_end().strip_prefix("STATUS ") {
+            on_status(status);
+            continue;
+        }
+        break;
+    }
     if let Some(Ok(pid)) = line.trim_end().strip_prefix("PID ").map(str::parse) {
         return Ok(Game {
             pid,
@@ -698,6 +734,7 @@ mod tests {
         let options = LaunchOptions {
             workshop: MountPlan { allowed: vec![42], ..MountPlan::default() },
             skip_loading_screen: true,
+            launch_mode: "direct".into(),
         };
         let json = serde_json::to_vec(&options).unwrap();
         let received: LaunchOptions = serde_json::from_slice(&json).unwrap();

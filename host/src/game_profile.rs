@@ -45,6 +45,73 @@ pub fn game_running(root: &Path) -> Result<bool, String> {
     Ok(!processes_at(&[root], false, true)?.is_empty())
 }
 
+pub fn steam_running() -> io::Result<bool> {
+    use std::ffi::c_void;
+    type Handle = *mut c_void;
+    #[repr(C)]
+    struct Entry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        name: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+        fn Process32FirstW(handle: Handle, entry: *mut Entry) -> i32;
+        fn Process32NextW(handle: Handle, entry: *mut Entry) -> i32;
+    }
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(2, 0);
+        if snapshot as isize == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        let snapshot = OwnedHandle::from_raw_handle(snapshot);
+        let mut entry: Entry = std::mem::zeroed();
+        entry.size = std::mem::size_of::<Entry>() as u32;
+        if Process32FirstW(snapshot.as_raw_handle(), &mut entry) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        loop {
+            let end = entry.name.iter().position(|c| *c == 0).unwrap_or(260);
+            let name = String::from_utf16_lossy(&entry.name[..end]).to_ascii_lowercase();
+            if name == "steam.exe" {
+                return Ok(true);
+            }
+            if Process32NextW(snapshot.as_raw_handle(), &mut entry) == 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(18) {
+                    return Ok(false);
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+
+/// Влияет ли игра на синхронизацию PID и закрытие. Ошибка перечисления — не «игра запущена».
+pub enum Activity {
+    Clear,
+    Running(Vec<GameProcess>),
+    Unverified(String),
+}
+
+pub fn activity(game_root: &Path) -> Activity {
+    let shinri = game_root.parent().map(|common| common.join("Shinri Trial Host"));
+    let roots: Vec<&Path> = std::iter::once(game_root).chain(shinri.as_deref()).collect();
+    match processes_at(&roots, false, false) {
+        Ok(processes) if !processes.is_empty() => Activity::Running(processes),
+        Ok(_) => Activity::Clear,
+        Err(error) => Activity::Unverified(error),
+    }
+}
+
 pub fn update_processes(game_root: &Path, closing: bool) -> Result<Vec<GameProcess>, String> {
     let shinri = game_root.parent().map(|common| common.join("Shinri Trial Host"));
     let roots: Vec<&Path> = std::iter::once(game_root).chain(shinri.as_deref()).collect();
@@ -156,6 +223,10 @@ fn processes_at(
 }
 
 impl GameProcess {
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
     fn running(&self) -> Result<bool, String> {
         match unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) } {
             WAIT_OBJECT_0 => Ok(false),
