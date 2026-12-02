@@ -2,7 +2,7 @@
   'use strict';
   if (window.electron) return;
   var nextId = 1, pending = new Map(), listeners = new Map();
-  var invokeChannels = new Set(['store','localeChanged','openDialog','createShortcut','openLogsFolder','openHostFolder','getAppVersion','getProtocol','handleProtocol','passedChecks','checkRequirements','findSteam','isSteamDirectory','findGmod','isGmodDirectory','getGmodPid','startGmod','cancelGmodLaunch','checkStApiHealth','stApiGet','isHubWindowVisible','workshopPreview','workshopSubscribe','designLoad','designSave','designDraft','designPickAsset','designImport','designExport','designStyles','designSelectInitialStyle','updateCheck','updateInstall','updateGetMode','updateSetMode','updateCurrentVersion','closeGame','openBetaSettings','getLaunchMode','setLaunchMode','getGameExitError']);
+  var invokeChannels = new Set(['store','localeChanged','openDialog','createShortcut','openLogsFolder','openHostFolder','getAppVersion','getProtocol','handleProtocol','passedChecks','checkRequirements','findSteam','isSteamDirectory','findGmod','isGmodDirectory','getGmodPid','startGmod','cancelGmodLaunch','checkStApiHealth','stApiGet','isHubWindowVisible','workshopPreview','workshopSubscribe','designLoad','designSave','designDraft','designPickAsset','designImport','designExport','designStyles','designSelectInitialStyle','updateCheck','updateInstall','updateGetMode','updateSetMode','updateCurrentVersion','closeGame','openBetaSettings','getLaunchMode','setLaunchMode','getGameDisplayMode','setGameDisplayMode','getGraffitiSettings','setGraffitiSettings','getGameExitError']);
   var eventChannels = new Set(['notify','hostIntegrityFailed','gmodLaunchState','gmodUpdatePid','hubUpdate','hubWindowVisible','stApiBaseUrlChanged','animatedBackgroundChanged','launchTimeout','gameExitError']);
   function transport(packet) {
     if (window.ipc && typeof window.ipc.postMessage === 'function') { window.ipc.postMessage(JSON.stringify(packet)); return; }
@@ -61,7 +61,12 @@
     send: function (channel) {
       if (channel !== 'window-control') throw new Error('Неизвестная команда окна Hub.');
       var args = Array.prototype.slice.call(arguments, 1);
-      if (args.length !== 1 || ['minimize','close','drag'].indexOf(args[0]) === -1) throw new Error('Некорректная команда окна Hub.');
+      var edges = ['n','s','e','w','ne','nw','se','sw'];
+      var valid = args.length === 1 && ['minimize','close','drag','toggle-fullscreen','exit-fullscreen','resize-end'].indexOf(args[0]) !== -1
+        || args.length === 2 && args[0] === 'resize-start' && edges.indexOf(args[1]) !== -1
+        || args.length === 3 && args[0] === 'resize-move'
+          && args.slice(1).every(function (offset) { return Number.isInteger(offset) && Math.abs(offset) <= 32768; });
+      if (!valid) throw new Error('Некорректная команда окна Hub.');
       transport({kind:'send',channel:channel,args:args});
     }
   };

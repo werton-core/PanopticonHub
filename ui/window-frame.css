@@ -1,0 +1,6 @@
+/* Полосы изменения размера безрамочного окна Hub поверх WebView2. */
+#pt-window-edges { pointer-events: none; }
+#pt-window-edges .pt-window-edge { pointer-events: auto; touch-action: none; }
+
+/* В полноэкранном и развёрнутом окне перетаскивание краёв не нужно. */
+html.pt-window-fixed-mode #pt-window-edges { display: none; }

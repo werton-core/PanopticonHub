@@ -3,10 +3,12 @@ mod assets;
 mod design;
 mod game;
 mod game_profile;
+mod game_settings;
 mod identity;
 mod shell;
 mod shortcut;
 mod updates;
+mod window_state;
 mod workshop;
 
 use hub_backend::{Action, Backend, Event as BackendEvent, WindowCommand};
@@ -25,11 +27,11 @@ use std::{
     time::{Duration, Instant},
 };
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalPosition, LogicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
-    window::{Window, WindowBuilder},
+    window::{Fullscreen, Window, WindowBuilder},
 };
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
@@ -130,16 +132,32 @@ fn launch_mode_path() -> Result<PathBuf, String> {
     let root = env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA недоступен")?;
     Ok(PathBuf::from(root).join("PanopticonHub").join("launch-mode.json"))
 }
+fn display_mode_path() -> Result<PathBuf, String> {
+    let root = env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA недоступен")?;
+    Ok(PathBuf::from(root).join("PanopticonHub").join("game-display-mode.json"))
+}
+/// Прежние профили без файла сохраняют режим экрана из настроек Garry’s Mod.
+fn read_display_mode(path: &Path) -> game::DisplayMode {
+    fs::File::open(path).ok()
+        .and_then(|file| serde_json::from_reader(file.take(64)).ok())
+        .unwrap_or_default()
+}
+fn write_display_mode(path: &Path, mode: game::DisplayMode) -> Result<(), String> {
+    write_json(path, &mode)
+}
 fn read_launch_mode(path: &Path) -> game::LaunchMode {
     fs::File::open(path).ok()
         .and_then(|file| serde_json::from_reader(file.take(64)).ok())
         .unwrap_or_default()
 }
 fn write_launch_mode(path: &Path, mode: game::LaunchMode) -> Result<(), String> {
+    write_json(path, &mode)
+}
+fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let directory = path.parent().ok_or("Некорректный путь настроек")?;
     fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
-    serde_json::to_writer(temporary.as_file_mut(), &mode).map_err(|error| error.to_string())?;
+    serde_json::to_writer(temporary.as_file_mut(), value).map_err(|error| error.to_string())?;
     temporary.as_file().sync_all().map_err(|error| error.to_string())?;
     temporary.persist(path).map_err(|error| error.to_string())?;
     Ok(())
@@ -710,12 +728,15 @@ fn actor(
                         .unwrap_or(true);
                     let skip_loading_screen = backend.invoke("store", &json!(["get", "skipLoadingScreen"]))?
                         == Some(json!(true));
+                    let animated_background = backend.invoke("store", &json!(["get", "animatedBackground"]))?
+                        .and_then(|value| value.as_bool());
                     let filter = backend.invoke("store", &json!(["get", "workshopFilter"]))? != Some(json!(false));
                     let panopticon_enabled = backend.invoke("store", &json!(["get", "workshopPanopticon"]))? != Some(json!(false));
                     let setup = backend.invoke("store", &json!(["get", "workshopOnboarding"]))?;
                     let workshop_pending = setup.as_ref().and_then(Value::as_str) == Some("pending");
                     let prepare_panopticon = panopticon_enabled && setup.as_ref().and_then(Value::as_str) == Some("prepare");
                     let launch_mode = launch_mode_path().ok().as_deref().map(read_launch_mode).unwrap_or_default();
+                    let display_mode = display_mode_path().ok().as_deref().map(read_display_mode).unwrap_or_default();
                     thread::spawn(move || {
                         let result = (|| {
                             if stopping.load(Ordering::Acquire) {
@@ -749,7 +770,10 @@ fn actor(
                                     send_ui(&proxy_status, Ui::Progress(json!({"phase": status})));
                                 }
                             };
-                            game::start(&req, &cancel, plan, skip_loading_screen, launch_mode, &mut on_status)
+                            let options = game::LaunchOptions {
+                                workshop: plan, skip_loading_screen, launch_mode, display_mode, animated_background,
+                            };
+                            game::start(&req, &cancel, options, &mut on_status)
                         })();
                         send_ui(&p, Ui::Game(id, result, minimize, restore));
                     });
@@ -771,6 +795,33 @@ fn actor(
                     .map_err(|_| "Некорректный режим запуска.".to_string())
                     .and_then(|mode| launch_mode_path().and_then(|path| write_launch_mode(&path, mode)))
                     .map(|()| None),
+            "getGameDisplayMode" if args.as_array().is_some_and(Vec::is_empty) =>
+                display_mode_path().map(|path| Some(json!(read_display_mode(&path)))),
+            "setGameDisplayMode" if args.as_array().is_some_and(|items| items.len() == 1) =>
+                serde_json::from_value::<game::DisplayMode>(args[0].clone())
+                    .map_err(|_| "Некорректный режим экрана игры.".to_string())
+                    .and_then(|mode| display_mode_path().and_then(|path| write_display_mode(&path, mode)))
+                    .map(|()| None),
+            "getGraffitiSettings" if args.as_array().is_some_and(Vec::is_empty) =>
+                backend.installed_game_path().ok().flatten()
+                    .ok_or_else(|| "GRAFFITI_GAME_MISSING".to_string())
+                    .and_then(|game| game_settings::graffiti(&game))
+                    .map(Some),
+            // Запущенная игра сама владеет своим профилем, поэтому запись из лаунчера отклоняется.
+            "setGraffitiSettings" if args.as_array().is_some_and(|items| items.len() == 1) => {
+                if busy.is_some() || managed_game.is_some() {
+                    Err("GRAFFITI_GAME_RUNNING".into())
+                } else {
+                    backend.installed_game_path().ok().flatten()
+                        .ok_or_else(|| "GRAFFITI_GAME_MISSING".to_string())
+                        .and_then(|game| {
+                            game_profile::check_running_at(&game)
+                                .map_err(|_| "GRAFFITI_GAME_RUNNING".to_string())?;
+                            game_settings::set_graffiti(&game, &args[0])
+                        })
+                        .map(Some)
+                }
+            }
             "openBetaSettings" if args.as_array().is_some_and(Vec::is_empty) =>
                 shell::open(OsStr::new("steam://gameproperties/4000/betas")).map(|()| None),
             "createShortcut" | "openHostFolder" | "openLogsFolder" | "handleProtocol" => {
@@ -808,6 +859,7 @@ fn window_action(
     action: Action,
     win: &Window,
     control: &mut ControlFlow,
+    resize: &mut Option<window_state::Resize>,
 ) -> Answer {
     match action {
         Action::Window {
@@ -832,6 +884,32 @@ fn window_action(
             win.set_minimized(false);
             win.set_focus();
         }
+        Action::Window {
+            command: WindowCommand::ToggleFullscreen,
+        } => {
+            *resize = None;
+            toggle_fullscreen(win);
+        }
+        Action::Window {
+            command: WindowCommand::ExitFullscreen,
+        } => {
+            if win.fullscreen().is_some() {
+                win.set_fullscreen(None);
+            }
+        }
+        Action::Window {
+            command: WindowCommand::BeginResize(edge),
+        } => {
+            *resize = window_state::Resize::begin(win, edge);
+        }
+        Action::Window {
+            command: WindowCommand::ResizeBy(x, y),
+        } => {
+            if let Some(resize) = resize {
+                resize.apply(win, x, y)?;
+            }
+        }
+        Action::Window { command: WindowCommand::EndResize } => *resize = None,
         Action::OpenExternal { url } => shell::open(OsStr::new(&url))?,
         Action::OpenPath { path } => {
             shell::open(path.as_os_str())?;
@@ -849,6 +927,49 @@ fn window_action(
     Ok(None)
 }
 
+/// F11 переключает полноэкранный режим самого Hub без смены режима игры.
+fn toggle_fullscreen(win: &Window) {
+    if win.fullscreen().is_some() {
+        win.set_fullscreen(None);
+    } else {
+        win.set_fullscreen(Some(Fullscreen::Borderless(None)));
+    }
+}
+
+fn window_mode(win: &Window) -> (bool, bool) {
+    (win.fullscreen().is_some(), win.is_maximized())
+}
+
+/// Нормальный размер окна запоминается только вне полноэкранного и развёрнутого состояния.
+fn remember_geometry(win: &Window, saved: &mut Option<window_state::Geometry>) {
+    if win.fullscreen().is_some() || win.is_maximized() || win.is_minimized() || !win.is_visible() {
+        return;
+    }
+    let scale = win.scale_factor();
+    let size = win.inner_size().to_logical::<f64>(scale);
+    if size.width < 1.0 || size.height < 1.0 {
+        return;
+    }
+    let position = win
+        .outer_position()
+        .ok()
+        .map(|position| position.to_logical::<f64>(scale));
+    let geometry = window_state::Geometry {
+        width: size.width,
+        height: size.height,
+        x: position.map(|point| point.x),
+        y: position.map(|point| point.y),
+        fullscreen: false,
+    };
+    if *saved == Some(geometry) {
+        return;
+    }
+    *saved = Some(geometry);
+    if let Ok(path) = window_state::path() {
+        let _ = window_state::write(&path, geometry);
+    }
+}
+
 fn open_web(win: &Window, proxy: &EventLoopProxy<Ui>) -> Result<WebView, String> {
     let p = proxy.clone();
     let q = proxy.clone();
@@ -856,10 +977,12 @@ fn open_web(win: &Window, proxy: &EventLoopProxy<Ui>) -> Result<WebView, String>
     let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Отсутствует LOCALAPPDATA")?)
         .join("PanopticonHub/WebView2");
     let mut context = WebContext::new(Some(dir));
+    let (fullscreen, maximized) = window_mode(win);
     let web = WebViewBuilder::new_with_web_context(&mut context)
         .with_https_scheme(true)
         .with_background_color((11, 10, 9, 255))
         .with_autoplay(true)
+        .with_initialization_script(format!("window.__ptInitialWindowMode = [{fullscreen}, {maximized}];"))
         .with_custom_protocol("panopticon".into(), |_, req| assets::serve(req))
         .with_ipc_handler(move |request| {
             if request.body().len() > 65536 || !addr(&request.uri().to_string()) {
@@ -961,26 +1084,45 @@ fn run() -> Result<(), String> {
     }
     let ev = EventLoopBuilder::<Ui>::with_user_event().build();
     let proxy = ev.create_proxy();
-    let dpi = ev
+    // Рабочая область основного монитора в логических точках учитывает масштаб DPI.
+    let monitor = ev
         .primary_monitor()
         .map(|m| m.size().to_logical::<f64>(m.scale_factor()))
-        .unwrap_or(LogicalSize::new(1160.0, 700.0));
-    let win = WindowBuilder::new()
+        .unwrap_or(LogicalSize::new(window_state::DEFAULT_WIDTH, window_state::DEFAULT_HEIGHT));
+    let geometry = window_state::path().ok().as_deref().and_then(window_state::read)
+        .unwrap_or(window_state::Geometry {
+            width: window_state::DEFAULT_WIDTH,
+            height: window_state::DEFAULT_HEIGHT,
+            ..window_state::Geometry::default()
+        })
+        .clamped(monitor.width, monitor.height);
+    let mut builder = WindowBuilder::new()
         .with_title(&appearance.title)
         .with_window_classname(shell::WINDOW_CLASS)
-        .with_inner_size(LogicalSize::new(
-            1160.0_f64.min(dpi.width),
-            700.0_f64.min(dpi.height),
+        .with_inner_size(LogicalSize::new(geometry.width, geometry.height))
+        .with_min_inner_size(LogicalSize::new(
+            window_state::MIN_WIDTH.min(monitor.width),
+            window_state::MIN_HEIGHT.min(monitor.height),
         ))
         .with_window_icon(appearance.window_icon())
         .with_taskbar_icon(appearance.window_icon())
         .with_decorations(false)
         .with_undecorated_shadow(false)
-        .with_resizable(false)
-        .build(&ev)
-        .map_err(|e| e.to_string())?;
-    let native_corners = shell::round_window_corners(win.hwnd());
-    let mut corner_layout = None;
+        // WebView обрабатывает края сам. Сохраняем прежнюю безрамочную форму Win32.
+        .with_resizable(false);
+    if let (Some(x), Some(y)) = (geometry.x, geometry.y) {
+        builder = builder.with_position(LogicalPosition::new(x, y));
+    }
+    let win = builder.build(&ev).map_err(|e| e.to_string())?;
+    let mut saved_geometry = Some(geometry);
+    shell::round_window_corners(win.hwnd());
+    if geometry.fullscreen {
+        win.set_fullscreen(Some(Fullscreen::Borderless(None)));
+    }
+    let initial_size = win.outer_size();
+    let initial_scale = win.scale_factor();
+    shell::clip_window_corners(win.hwnd(), initial_size.width, initial_size.height, initial_scale, geometry.fullscreen);
+    let mut corner_layout = Some((initial_size, initial_scale, geometry.fullscreen));
     let _ = appearance.update_taskbar(&win);
     let mut web = Some(open_web(&win, &proxy)?);
     let menu = Menu::new();
@@ -1033,10 +1175,22 @@ fn run() -> Result<(), String> {
     });
     let mut active_game: Option<bool> = None;
     let mut visible = None;
+    let mut previous_window_mode = window_mode(&win);
     sync_window_visibility(&win, web.as_ref(), &mut visible, &tx);
+    // Размер пишется на диск с паузой после последнего изменения, а не на каждый кадр.
+    let mut geometry_changed: Option<Instant> = None;
+    let mut resize = None;
     ev.run(move|event,_,control|{
-        let _keep=(&tray,&_lock);*control=ControlFlow::Wait;
+        let _keep=(&tray,&_lock);
+        *control = match geometry_changed {
+            Some(at) => ControlFlow::WaitUntil(at + Duration::from_millis(600)),
+            None => ControlFlow::Wait,
+        };
         match event{
+            Event::WindowEvent{event:WindowEvent::Resized(_)|WindowEvent::Moved(_)|WindowEvent::ScaleFactorChanged{..},..}=>{
+                geometry_changed=Some(Instant::now());
+                *control=ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(600));
+            }
             Event::UserEvent(Ui::Ipc(v))=>{let _=tx.send(Work::Ipc(v));}
             Event::UserEvent(Ui::Push(v))=>{if let Some(view)=&web {dispatch(view,&v)}}
             Event::UserEvent(Ui::Show)=>{run_window(true,&win,&mut web,&proxy,&tx,&tray);}
@@ -1058,7 +1212,10 @@ fn run() -> Result<(), String> {
                 }
             }
             Event::UserEvent(Ui::Act(id,a))=>{
-                let r=window_action(a,&win,control);
+                if matches!(a, Action::Window { command: WindowCommand::ToggleFullscreen }) && win.fullscreen().is_none() {
+                    remember_geometry(&win, &mut saved_geometry);
+                }
+                let r=window_action(a,&win,control,&mut resize);
                 if let (Some(id),Some(view))=(id,&web){dispatch(view,&answer(id,r));}
             }
             Event::UserEvent(Ui::Progress(v))=>{let _=tx.send(Work::Progress(v));}
@@ -1082,10 +1239,33 @@ fn run() -> Result<(), String> {
                 run_window(true,&win,&mut web,&proxy,&tx,&tray);
             }
             Event::MainEventsCleared=>{
+                if geometry_changed.is_some_and(|at| at.elapsed() >= Duration::from_millis(500)) {
+                    geometry_changed=None;
+                    remember_geometry(&win,&mut saved_geometry);
+                }
                 sync_window_visibility(&win,web.as_ref(),&mut visible,&tx);
-                if !native_corners && visible == Some(true) {
-                    let size = win.inner_size();
-                    let layout = (size, win.scale_factor(), win.is_maximized());
+                let mode = window_mode(&win);
+                if previous_window_mode != mode {
+                    previous_window_mode = mode;
+                    if let Some(geometry) = &mut saved_geometry {
+                        if geometry.fullscreen != mode.0 {
+                            geometry.fullscreen = mode.0;
+                            if let Ok(path) = window_state::path() {
+                                let _ = window_state::write(&path, *geometry);
+                            }
+                        }
+                    }
+                    if let Some(view) = &web {
+                        let (fullscreen, maximized) = mode;
+                        let _ = view.evaluate_script(&format!(
+                            "window.__ptInitialWindowMode = [{fullscreen}, {maximized}]; \
+                             window.__ptSetWindowMode?.(...window.__ptInitialWindowMode);"
+                        ));
+                    }
+                }
+                if visible == Some(true) {
+                    let size = win.outer_size();
+                    let layout = (size, win.scale_factor(), mode.0 || mode.1);
                     if corner_layout != Some(layout) && size.width > 0 && size.height > 0 {
                         shell::clip_window_corners(win.hwnd(), size.width, size.height, layout.1, layout.2);
                         corner_layout = Some(layout);
@@ -1093,6 +1273,7 @@ fn run() -> Result<(), String> {
                 }
             }
             Event::LoopDestroyed => {
+                if geometry_changed.take().is_some() { remember_geometry(&win,&mut saved_geometry); }
                 identity::Identity::clear_taskbar(&win);
                 quit.store(true, Ordering::Release);
                 let _ = tx.send(Work::Ipc(json!({"kind":"invoke","channel":"cancelGmodLaunch","args":[],"id":1})));
@@ -1148,6 +1329,18 @@ mod tests {
         write_launch_mode(&path, game::LaunchMode::Steam).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"\"steam\"");
         assert_eq!(read_launch_mode(&path), game::LaunchMode::Steam);
+    }
+
+    #[test]
+    fn display_mode_defaults_to_the_game_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("game-display-mode.json");
+        assert_eq!(read_display_mode(&path), game::DisplayMode::Profile);
+        write_display_mode(&path, game::DisplayMode::Fullscreen).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"\"fullscreen\"");
+        assert_eq!(read_display_mode(&path), game::DisplayMode::Fullscreen);
+        write_display_mode(&path, game::DisplayMode::Profile).unwrap();
+        assert_eq!(read_display_mode(&path), game::DisplayMode::Profile);
     }
 
     #[test]

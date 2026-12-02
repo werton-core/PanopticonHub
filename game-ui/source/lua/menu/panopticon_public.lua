@@ -23,7 +23,8 @@ local sharedDefaults = {
     showBindTooltips = true, showNamesAboveHead = true, showHUD = true, showInteractionMarkers = true,
     closelookPostprocessing = true, displayQuests = true, corpseDetectNoise = true, streamerMode = false,
     droview_bob = true, dro_thirdperson = false, dro_thirdperson_crosshair = true,
-    dro_thirdperson_pos_updown = 0, dro_thirdperson_pos_rightleft = 20, dro_thirdperson_pos_forwardback = -85
+    dro_thirdperson_pos_updown = 0, dro_thirdperson_pos_rightleft = 20, dro_thirdperson_pos_forwardback = -85,
+    showEntertainmentGraffiti = true, showRoleplayGraffiti = true
 }
 local menuCookie = "panopticon_hub_menu_shared"
 local function finite(value)

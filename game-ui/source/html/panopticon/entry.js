@@ -125,7 +125,7 @@
         // Closed renderer navigation includes the unavailable final two sections.
         var list = document.querySelector(settingsListSelector);
         if (!list || !list.querySelector('.settings-section[hidden]')
-            || !list.querySelector('[data-setting-id="ui-streamer-mode"].setting-row--selected')) return;
+            || !list.querySelector('[data-setting-id="ui-graffiti-roleplay"].setting-row--selected')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
     }, true);

@@ -159,6 +159,184 @@
     identitySettings.set(viewport, localize);
   }
 
+  var graffitiCopy = {
+    ru: {
+      title: 'Граффити',
+      entertainment: ['Показывать развлекательные граффити', 'Скрывает развлекательные граффити только у вас. Свои граффити видны всегда.'],
+      roleplay: ['Показывать ролевые граффити', 'Скрывает ролевые граффити только у вас. Свои граффити видны всегда.'],
+      loadError: 'Не удалось прочитать настройки граффити.',
+      saveError: 'Не удалось сохранить настройку граффити.',
+      running: 'Измените настройки граффити в игровом меню или после выхода из Garry’s Mod.',
+      missing: 'Установите Garry’s Mod, чтобы менять настройки граффити.',
+    },
+    en: {
+      title: 'Graffiti',
+      entertainment: ['Show entertainment graffiti', 'Hides entertainment graffiti for you only. Your own graffiti stays visible.'],
+      roleplay: ['Show roleplay graffiti', 'Hides roleplay graffiti for you only. Your own graffiti stays visible.'],
+      loadError: 'Could not read the graffiti settings.',
+      saveError: 'Could not save the graffiti setting.',
+      running: 'Change the graffiti settings in the game menu or after Garry’s Mod closes.',
+      missing: 'Install Garry’s Mod to change the graffiti settings.',
+    },
+    fr: {
+      title: 'Graffitis',
+      entertainment: ['Afficher les graffitis de divertissement', 'Masque les graffitis de divertissement pour vous seul. Vos graffitis restent visibles.'],
+      roleplay: ['Afficher les graffitis de rôle', 'Masque les graffitis de rôle pour vous seul. Vos graffitis restent visibles.'],
+      loadError: 'Impossible de lire les réglages des graffitis.',
+      saveError: 'Impossible d’enregistrer le réglage des graffitis.',
+      running: 'Modifiez les réglages des graffitis dans le menu du jeu ou après la fermeture de Garry’s Mod.',
+      missing: 'Installez Garry’s Mod pour modifier les réglages des graffitis.',
+    },
+  };
+  var graffitiSettings = new WeakMap();
+
+  function graffitiError(message) {
+    if (!message) return 'saveError';
+    if (message.indexOf('GRAFFITI_GAME_RUNNING') !== -1) return 'running';
+    if (message.indexOf('GRAFFITI_GAME_MISSING') !== -1) return 'missing';
+    return 'saveError';
+  }
+
+  function configureGraffiti(viewport) {
+    var existing = graffitiSettings.get(viewport);
+    if (existing) { existing(); return; }
+    var section = document.createElement('section');
+    section.className = 'st-block';
+    var header = document.createElement('h3');
+    header.className = 'st-block__head';
+    var body = document.createElement('div');
+    body.className = 'st-block__body';
+    var keys = {
+      showEntertainmentGraffiti: connectionToggle('pt-graffiti-entertainment', '', ''),
+      showRoleplayGraffiti: connectionToggle('pt-graffiti-roleplay', '', ''),
+    };
+    var error = document.createElement('p');
+    error.className = 'st-set-desc';
+    error.setAttribute('role', 'status');
+    error.hidden = true;
+    for (var key of Object.keys(keys)) body.append(keys[key].row);
+    body.append(error);
+    section.append(header, body);
+    viewport.append(section);
+
+    var language;
+    var errorKey;
+    var saved = {showEntertainmentGraffiti: true, showRoleplayGraffiti: true};
+    function text() { return graffitiCopy[language] || graffitiCopy.en; }
+    function showError(name) {
+      errorKey = name;
+      error.textContent = text()[name];
+      error.hidden = false;
+    }
+    function localize() {
+      var next = document.documentElement.lang.split('-')[0];
+      if (language === next) return;
+      language = next;
+      var copy = text();
+      header.textContent = copy.title;
+      keys.showEntertainmentGraffiti.name.textContent = copy.entertainment[0];
+      keys.showEntertainmentGraffiti.help.textContent = copy.entertainment[1];
+      keys.showRoleplayGraffiti.name.textContent = copy.roleplay[0];
+      keys.showRoleplayGraffiti.help.textContent = copy.roleplay[1];
+      if (errorKey) showError(errorKey);
+    }
+    function render() {
+      for (var key of Object.keys(keys)) {
+        keys[key].input.checked = saved[key] !== false;
+        keys[key].input.disabled = false;
+      }
+    }
+    localize();
+    window.electron.invoke('getGraffitiSettings').then(function (values) {
+      saved = values || saved;
+      render();
+    }).catch(function (failure) {
+      var name = graffitiError(failure && failure.message);
+      showError(name === 'saveError' ? 'loadError' : name);
+    });
+    for (var key of Object.keys(keys)) {
+      (function (name, control) {
+        control.input.addEventListener('change', async function () {
+          var patch = {};
+          patch[name] = control.input.checked;
+          for (var other of Object.keys(keys)) keys[other].input.disabled = true;
+          errorKey = null;
+          error.hidden = true;
+          try {
+            saved = await window.electron.invoke('setGraffitiSettings', patch) || saved;
+          } catch (failure) {
+            showError(graffitiError(failure && failure.message));
+          } finally {
+            render();
+          }
+        });
+      })(key, keys[key]);
+    }
+    graffitiSettings.set(viewport, localize);
+  }
+
+  var animationSettings = new WeakMap();
+  var animationCopy = {
+    ru: ['Интерфейс', 'Анимации интерфейса', 'Отключает анимированный фон Hub и игрового меню. В игре применяется при следующем запуске.', 'Не удалось сохранить настройку анимации.'],
+    en: ['Interface', 'Interface animations', 'Turns off the animated Hub and game menu backgrounds. In Garry’s Mod, it applies on the next launch.', 'Could not save the animation setting.'],
+    fr: ['Interface', 'Animations de l’interface', 'Désactive le fond animé du Hub et du menu du jeu. Dans Garry’s Mod, le réglage s’applique au prochain lancement.', 'Impossible d’enregistrer le réglage des animations.'],
+  };
+
+  function configureAnimations(viewport) {
+    var existing = animationSettings.get(viewport);
+    if (existing) { existing(); return; }
+    var sound = viewport.querySelector('.st-volume')?.closest('.st-block');
+    if (!sound) return;
+    var section = document.createElement('section');
+    section.className = 'st-block';
+    var header = document.createElement('h3');
+    header.className = 'st-block__head';
+    var gear = document.querySelector('.topbar .icon-btn.settings svg');
+    if (gear) header.append(gear.cloneNode(true));
+    var title = document.createElement('span');
+    header.append(title);
+    var body = document.createElement('div');
+    body.className = 'st-block__body';
+    var control = connectionToggle('pt-ui-animations', '', '');
+    var native = window.electron;
+    var saved = true;
+    var language;
+    function copy() { return animationCopy[language] || animationCopy.en; }
+    function localize() {
+      var next = document.documentElement.lang.split('-')[0];
+      if (language === next) return;
+      language = next;
+      var [group, label, description, failure] = copy();
+      title.textContent = group;
+      control.name.textContent = label;
+      control.help.textContent = description;
+      control.error.textContent = failure;
+    }
+    localize();
+    body.append(control.row, control.error);
+    section.append(header, body);
+    sound.after(section);
+    animationSettings.set(viewport, localize);
+    native.invoke('store', 'get', 'animatedBackground').then(function (value) {
+      saved = value !== false;
+      control.input.checked = saved;
+      control.input.disabled = false;
+    }).catch(function () { control.error.hidden = false; });
+    control.input.addEventListener('change', async function () {
+      var desired = control.input.checked;
+      control.error.hidden = true;
+      control.input.disabled = true;
+      try {
+        await native.invoke('store', 'set', 'animatedBackground', desired);
+        saved = desired;
+      } catch (_) { control.error.hidden = false; }
+      finally {
+        control.input.checked = saved;
+        control.input.disabled = false;
+      }
+    });
+  }
+
   function syncDrag(viewport) {
     var host = viewport && viewport.closest('.hub.drag-window');
     if (oldDrag && oldDrag.host === host) return;
@@ -300,7 +478,9 @@
     syncDrag(viewport);
     if (!viewport) return;
     configureScroll(viewport);
+    configureAnimations(viewport);
     configureIdentity(viewport);
+    configureGraffiti(viewport);
   }
 
   function start() {

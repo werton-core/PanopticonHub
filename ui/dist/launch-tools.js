@@ -13,6 +13,11 @@
             steamHelp: 'В библиотеке Steam выберите вариант «Играть в Garry’s Mod (64-bit)».',
             direct: 'Напрямую',
             directHelp: 'Запускает 64-битную игру. Оставьте Steam открытым.',
+            display: 'Режим экрана игры',
+            profile: 'Как в игре',
+            profileHelp: 'Garry’s Mod открывается в том режиме, который сохранён в его настройках.',
+            fullscreen: 'Полный экран',
+            fullscreenHelp: 'Hub просит игру запуститься в полноэкранном режиме.',
             shortcut: 'Добавить ярлык на рабочий стол',
             shortcutAdded: 'Ярлык доступен на рабочем столе.',
             shortcutConflict: 'Ярлык на рабочем столе уже указывает на другую установку Hub.',
@@ -25,8 +30,8 @@
             retry: 'Повторить',
             loading: 'Загружаем настройки…',
             saving: 'Сохраняем настройки…',
-            loadError: 'Не удалось загрузить способ запуска. Повторите попытку.',
-            saveError: 'Не удалось сохранить способ запуска. Повторите попытку.',
+            loadError: 'Не удалось загрузить настройки запуска. Повторите попытку.',
+            saveError: 'Не удалось сохранить настройки запуска. Повторите попытку.',
             betaTitle: 'Версия игры',
             betaText: 'В Steam откройте свойства Garry’s Mod. На вкладке «Бета-версии» выберите «Нет» и дождитесь завершения загрузки.',
             betaOpen: 'Открыть бета-версии в Steam',
@@ -52,6 +57,11 @@
             steamHelp: 'In your Steam library, select “Play Garry’s Mod (64-bit)”.',
             direct: 'Direct',
             directHelp: 'Starts the 64-bit game. Keep Steam open.',
+            display: 'Game display mode',
+            profile: 'As in game',
+            profileHelp: 'Garry’s Mod opens in the mode saved in its own settings.',
+            fullscreen: 'Fullscreen',
+            fullscreenHelp: 'Hub asks the game to start in fullscreen.',
             shortcut: 'Add desktop shortcut',
             shortcutAdded: 'The shortcut is available on the desktop.',
             shortcutConflict: 'The desktop shortcut already points to another Hub installation.',
@@ -64,8 +74,8 @@
             retry: 'Retry',
             loading: 'Loading settings…',
             saving: 'Saving settings…',
-            loadError: 'Could not load the launch mode. Try again.',
-            saveError: 'Could not save the launch mode. Try again.',
+            loadError: 'Could not load the launch settings. Try again.',
+            saveError: 'Could not save the launch settings. Try again.',
             betaTitle: 'Game version',
             betaText: 'Open the Garry’s Mod properties in Steam. Select “None” on the Betas tab and wait for the download to finish.',
             betaOpen: 'Open betas in Steam',
@@ -91,6 +101,11 @@
             steamHelp: 'Dans votre bibliothèque Steam, sélectionnez « Jouer à Garry’s Mod (64 bits) ».',
             direct: 'Direct',
             directHelp: 'Lance le jeu en 64 bits. Laissez Steam ouvert.',
+            display: 'Mode d’affichage du jeu',
+            profile: 'Comme dans le jeu',
+            profileHelp: 'Garry’s Mod s’ouvre dans le mode enregistré dans ses propres réglages.',
+            fullscreen: 'Plein écran',
+            fullscreenHelp: 'Hub demande au jeu de démarrer en plein écran.',
             shortcut: 'Ajouter un raccourci sur le bureau',
             shortcutAdded: 'Le raccourci est disponible sur le bureau.',
             shortcutConflict: 'Le raccourci sur le bureau pointe déjà vers une autre installation de Hub.',
@@ -103,8 +118,8 @@
             retry: 'Réessayer',
             loading: 'Chargement des paramètres…',
             saving: 'Enregistrement des paramètres…',
-            loadError: 'Impossible de charger le mode de lancement. Réessayez.',
-            saveError: 'Impossible d’enregistrer le mode de lancement. Réessayez.',
+            loadError: 'Impossible de charger les paramètres de lancement. Réessayez.',
+            saveError: 'Impossible d’enregistrer les paramètres de lancement. Réessayez.',
             betaTitle: 'Version du jeu',
             betaText: 'Ouvrez les propriétés de Garry’s Mod dans Steam. Sélectionnez « Aucune » dans l’onglet Bêtas et attendez la fin du téléchargement.',
             betaOpen: 'Ouvrir les bêtas dans Steam',
@@ -214,30 +229,37 @@
         return {section, body};
     }
 
+    function choices(text, title, name, values) {
+        const group = block(title);
+        const inputs = values.map(value => {
+            const row = element('label', 'st-set-row pt-launch-choice');
+            const caption = element('span');
+            const label = element('span', 'st-set-name', text[value]);
+            label.id = 'pt-launch-' + value + '-name';
+            const help = element('span', 'st-set-desc', text[value + 'Help']);
+            help.id = 'pt-launch-' + value + '-help';
+            caption.append(label, help);
+            const input = element('input');
+            input.type = 'radio';
+            input.name = name;
+            input.value = value;
+            input.setAttribute('aria-labelledby', label.id);
+            input.setAttribute('aria-describedby', help.id);
+            row.append(caption, input);
+            group.body.append(row);
+            return input;
+        });
+        return {section: group.section, inputs};
+    }
+
     function showSettings() {
         const text = labels();
         const view = createDialog('pt-launch-settings', text.settings, true);
         if (!view) return;
 
-        const modes = block(text.mode);
-        const options = ['steam', 'direct'].map(value => {
-            const row = element('label', 'st-set-row pt-launch-choice');
-            const caption = element('span');
-            const name = element('span', 'st-set-name', text[value]);
-            name.id = 'pt-launch-' + value + '-name';
-            const help = element('span', 'st-set-desc', text[value + 'Help']);
-            help.id = 'pt-launch-' + value + '-help';
-            caption.append(name, help);
-            const input = element('input');
-            input.type = 'radio';
-            input.name = 'pt-launch-mode';
-            input.value = value;
-            input.setAttribute('aria-labelledby', name.id);
-            input.setAttribute('aria-describedby', help.id);
-            row.append(caption, input);
-            modes.body.append(row);
-            return input;
-        });
+        const modes = choices(text, text.mode, 'pt-launch-mode', ['steam', 'direct']);
+        const displays = choices(text, text.display, 'pt-launch-display', ['profile', 'fullscreen']);
+        const options = modes.inputs.concat(displays.inputs);
 
         const guide = block(text.betaTitle);
         const tips = element('div', 'pt-launch-guide');
@@ -256,7 +278,7 @@
         });
         tips.append(openBeta);
         guide.body.append(tips);
-        view.body.append(modes.section, guide.section, view.status);
+        view.body.append(modes.section, displays.section, guide.section, view.status);
 
         const actions = element('footer', 'pt-launch-footer');
         const cancel = button(text.cancel);
@@ -271,13 +293,16 @@
             options.forEach(input => { input.disabled = true; });
             statusText(view.status, text.loading);
             try {
-                const mode = await native.invoke('getLaunchMode');
+                const [mode, display] = await Promise.all([
+                    native.invoke('getLaunchMode'),
+                    native.invoke('getGameDisplayMode'),
+                ]);
                 if (mode !== 'steam' && mode !== 'direct') throw new Error('Invalid launch mode');
+                if (display !== 'profile' && display !== 'fullscreen') throw new Error('Invalid display mode');
                 loaded = true;
-                options.forEach(input => {
-                    input.checked = input.value === mode;
-                    input.disabled = false;
-                });
+                modes.inputs.forEach(input => { input.checked = input.value === mode; });
+                displays.inputs.forEach(input => { input.checked = input.value === display; });
+                options.forEach(input => { input.disabled = false; });
                 statusText(view.status);
             } catch (_) {
                 statusText(view.status, text.loadError, true);
@@ -291,14 +316,16 @@
                 await loadMode();
                 return;
             }
-            const selected = options.find(input => input.checked);
-            if (!selected) return;
+            const mode = modes.inputs.find(input => input.checked);
+            const display = displays.inputs.find(input => input.checked);
+            if (!mode || !display) return;
             view.dialog.setAttribute('aria-busy', 'true');
             view.close.disabled = cancel.disabled = save.disabled = true;
             options.forEach(input => { input.disabled = true; });
             statusText(view.status, text.saving);
             try {
-                await native.invoke('setLaunchMode', selected.value);
+                await native.invoke('setLaunchMode', mode.value);
+                await native.invoke('setGameDisplayMode', display.value);
                 view.dialog.close();
             } catch (_) {
                 statusText(view.status, text.saveError, true);

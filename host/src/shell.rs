@@ -2,7 +2,7 @@ use std::{ffi::OsStr,os::windows::ffi::OsStrExt,ptr};
 use windows_sys::Win32::{Foundation::{CloseHandle,GetLastError,ERROR_ALREADY_EXISTS,HANDLE},System::Threading::CreateMutexW,UI::{Shell::ShellExecuteW,WindowsAndMessaging::{MessageBoxW,MB_ICONERROR,SW_SHOWNORMAL}}};
 pub const WINDOW_CLASS: &str = "PanopticonHub.Window";
 
-pub fn round_window_corners(window: isize) -> bool {
+pub fn round_window_corners(window: isize) {
     use windows_sys::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWA_COLOR_NONE,
         DWMWCP_ROUND,
@@ -12,7 +12,7 @@ pub fn round_window_corners(window: isize) -> bool {
         let none = DWMWA_COLOR_NONE;
         DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR as u32, (&none as *const u32).cast(), 4);
         let round = DWMWCP_ROUND;
-        DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&round as *const i32).cast(), 4) >= 0
+        DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&round as *const i32).cast(), 4);
     }
 }
 

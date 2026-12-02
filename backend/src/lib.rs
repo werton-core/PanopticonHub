@@ -27,6 +27,40 @@ pub enum WindowCommand {
     Drag,
     Close,
     Show,
+    ToggleFullscreen,
+    ExitFullscreen,
+    BeginResize(ResizeEdge),
+    ResizeBy(i32, i32),
+    EndResize,
+}
+
+/// Край или угол, за который безрамочное окно Hub меняет размер.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeEdge {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
+}
+
+impl ResizeEdge {
+    fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "n" => Self::North,
+            "s" => Self::South,
+            "e" => Self::East,
+            "w" => Self::West,
+            "ne" => Self::NorthEast,
+            "nw" => Self::NorthWest,
+            "se" => Self::SouthEast,
+            "sw" => Self::SouthWest,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -156,6 +190,22 @@ impl Backend {
                     "minimize" => WindowCommand::Minimize,
                     "drag" => WindowCommand::Drag,
                     "close" => WindowCommand::Close,
+                    "toggle-fullscreen" => WindowCommand::ToggleFullscreen,
+                    "exit-fullscreen" => WindowCommand::ExitFullscreen,
+                    "resize-start" => ResizeEdge::parse(string(args, 1)?)
+                        .map(WindowCommand::BeginResize)
+                        .ok_or("Неизвестный край окна")?,
+                    "resize-move" => {
+                        let offset = |i: usize| {
+                            args.get(i)
+                                .and_then(Value::as_i64)
+                                .filter(|value| (-32768..=32768).contains(value))
+                                .map(|value| value as i32)
+                                .ok_or("Некорректное смещение окна")
+                        };
+                        WindowCommand::ResizeBy(offset(1)?, offset(2)?)
+                    }
+                    "resize-end" => WindowCommand::EndResize,
                     _ => return Err("Неизвестная команда окна".into()),
                 };
                 Ok(vec![Action::Window { command }])
@@ -491,6 +541,23 @@ mod tests {
         ] {
             assert!(allowed_external(url).is_err());
         }
+    }
+    #[test]
+    fn window_commands_cover_resize_edges_and_fullscreen() {
+        let (mut backend, _, path) = backend();
+        let command = |backend: &mut Backend, args: Value| match backend.send("window-control", &args).unwrap().pop() {
+            Some(Action::Window { command }) => command,
+            _ => panic!("ожидалась команда окна"),
+        };
+        assert_eq!(command(&mut backend, json!(["toggle-fullscreen"])), WindowCommand::ToggleFullscreen);
+        assert_eq!(command(&mut backend, json!(["exit-fullscreen"])), WindowCommand::ExitFullscreen);
+        assert_eq!(command(&mut backend, json!(["resize-start", "se"])), WindowCommand::BeginResize(ResizeEdge::SouthEast));
+        assert_eq!(command(&mut backend, json!(["resize-move", 50, -10])), WindowCommand::ResizeBy(50, -10));
+        assert_eq!(command(&mut backend, json!(["resize-end"])), WindowCommand::EndResize);
+        assert!(backend.send("window-control", &json!(["resize-start", "middle"])).is_err());
+        assert!(backend.send("window-control", &json!(["resize-move", 0])).is_err());
+        assert!(backend.send("window-control", &json!(["resize-move", 2.5, 300_000])).is_err());
+        let _ = std::fs::remove_file(path);
     }
     #[test]
     fn social_links_are_available_without_an_api_base() {

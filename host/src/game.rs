@@ -455,13 +455,37 @@ fn workshop_filter(original: Option<&[u8]>, plan: &MountPlan) -> Result<Option<V
 }
 
 #[derive(Deserialize, Serialize)]
-struct LaunchOptions {
+pub struct LaunchOptions {
     #[serde(flatten)]
-    workshop: MountPlan,
+    pub workshop: MountPlan,
     #[serde(default)]
-    skip_loading_screen: bool,
+    pub skip_loading_screen: bool,
     #[serde(default)]
-    launch_mode: LaunchMode,
+    pub launch_mode: LaunchMode,
+    #[serde(default)]
+    pub display_mode: DisplayMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animated_background: Option<bool>,
+}
+
+/// Режим экрана при запуске игры из Hub.
+/// `Profile` сохраняет намеренно выбранный игроком оконный режим профиля Garry’s Mod.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayMode {
+    #[default]
+    Profile,
+    Fullscreen,
+}
+
+impl DisplayMode {
+    /// Дополнительные аргументы движка; оконные режимы профиля не переопределяются.
+    fn arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::Profile => &[],
+            Self::Fullscreen => &["-fullscreen"],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -511,7 +535,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
     } else {
         serde_json::from_reader(input)
     };
-    let LaunchOptions { workshop: plan, skip_loading_screen, launch_mode } =
+    let LaunchOptions { workshop: plan, skip_loading_screen, launch_mode, display_mode, animated_background } =
         options.map_err(|err| format!("Не удалось прочитать параметры запуска: {err}"))?;
     check_cancel(&cancel)?;
     let request = steam::inspect_launch(steam_root, game_root)?;
@@ -561,6 +585,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         "gameLoadingVolume": design.game_loading_volume,
         "backgroundFilters": game_filters,
         "skipLoadingScreen": skip_loading_screen,
+        "animatedBackground": animated_background.unwrap_or(true),
     });
     let profile = format!("window.PanopticonDesign = {profile};");
     let identity = serde_json::json!({
@@ -629,6 +654,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
             Command::new(&request.executable)
                 .current_dir(game_root)
                 .args(["-steam", "-novid", "-panopticon-hub-session"])
+                .args(display_mode.arguments())
                 .creation_flags(0x08000000)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -640,6 +666,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
             Command::new(request.steam_root.join("steam.exe"))
                 .current_dir(&request.steam_root)
                 .args(["-applaunch", "4000", "-novid", "-panopticon-hub-session"])
+                .args(display_mode.arguments())
                 .creation_flags(0x08000000)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -743,8 +770,7 @@ fn worker_error(line: &str, default: &str) -> String {
 }
 
 pub fn start(
-    req: &LaunchRequest, cancel: &AtomicBool, plan: MountPlan, skip_loading_screen: bool,
-    launch_mode: LaunchMode, on_status: &mut dyn FnMut(&str),
+    req: &LaunchRequest, cancel: &AtomicBool, options: LaunchOptions, on_status: &mut dyn FnMut(&str),
 ) -> Result<Game, String> {
     check_cancel(cancel)?;
     let mut worker = Command::new(std::env::current_exe().map_err(|err| err.to_string())?)
@@ -759,7 +785,6 @@ pub fn start(
         .spawn()
         .map_err(|err| err.to_string())?;
     let mut input = worker.stdin.take().ok_or("Не удалось передать список Workshop.")?;
-    let options = LaunchOptions { workshop: plan, skip_loading_screen, launch_mode };
     let sent = serde_json::to_writer(&mut input, &options)
         .map_err(|err| err.to_string())
         .and_then(|()| writeln!(&mut input).map_err(|err| err.to_string()));
@@ -815,13 +840,29 @@ mod tests {
         let options = LaunchOptions {
             workshop: MountPlan { allowed: vec![42], ..MountPlan::default() },
             skip_loading_screen: true,
+            animated_background: Some(false),
             launch_mode: LaunchMode::Direct,
+            display_mode: DisplayMode::Fullscreen,
         };
         let json = serde_json::to_vec(&options).unwrap();
         let received: LaunchOptions = serde_json::from_slice(&json).unwrap();
         assert_eq!(received.launch_mode, LaunchMode::Direct);
+        assert_eq!(received.display_mode, DisplayMode::Fullscreen);
         assert!(received.skip_loading_screen);
+        assert_eq!(received.animated_background, Some(false));
         assert_eq!(received.workshop.allowed, vec![42]);
+    }
+
+    #[test]
+    fn fullscreen_is_forced_only_on_explicit_choice() {
+        // Старые параметры запуска без поля сохраняют режим из профиля игры.
+        let legacy: LaunchOptions = serde_json::from_str(
+            r#"{"allowed":[],"blocked":[],"unavailable":[],"skip_loading_screen":false,"launch_mode":"steam"}"#,
+        ).unwrap();
+        assert_eq!(legacy.display_mode, DisplayMode::Profile);
+        assert!(DisplayMode::Profile.arguments().is_empty());
+        assert_eq!(DisplayMode::Fullscreen.arguments(), ["-fullscreen"]);
+        assert_eq!(serde_json::to_string(&DisplayMode::Fullscreen).unwrap(), "\"fullscreen\"");
     }
 
     #[test]

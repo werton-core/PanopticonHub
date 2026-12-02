@@ -32,6 +32,8 @@ const SWITCHES: &[&str] = &[
     "droview_bob",
     "dro_thirdperson",
     "dro_thirdperson_crosshair",
+    "showEntertainmentGraffiti",
+    "showRoleplayGraffiti",
 ];
 const RANGES: &[(&str, f64, f64)] = &[
     ("volume_dialogs", 0.0, 1.0),
@@ -304,6 +306,22 @@ mod tests {
         save_loading_preference(&indicator, false).unwrap();
         assert!(!read_loading_preference(&indicator));
         assert!(read_loading_preference(&server_screens));
+    }
+
+    #[test]
+    fn graffiti_switches_are_stored_in_the_shared_flat_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("drp.settings.txt");
+        fs::write(&file, r#"{"showHUD":true,"thirdParty":{"keep":1}}"#).unwrap();
+        merge(&file, json!({"showEntertainmentGraffiti": false, "showRoleplayGraffiti": true})).unwrap();
+        let all = parse_file(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(all["showEntertainmentGraffiti"], json!(false));
+        assert_eq!(all["showRoleplayGraffiti"], json!(true));
+        // Посторонние разделы и прежние переключатели сохраняются.
+        assert_eq!(all["thirdParty"], json!({"keep":1}));
+        assert_eq!(all["showHUD"], json!(true));
+        assert!(merge(&file, json!({"showRoleplayGraffiti": 1})).is_err());
+        assert!(keys().any(|key| key == "showEntertainmentGraffiti"));
     }
 
     #[test]

@@ -34,6 +34,9 @@ fn main() {
         "settings.js",
         "workshop.js",
         "workshop.css",
+        "window-frame.js",
+        "window-frame.css",
+        "animated-background.js",
     ] {
         let path = Path::new("../ui").join(key);
         println!("cargo:rerun-if-changed={}", path.display());

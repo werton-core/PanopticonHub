@@ -272,8 +272,12 @@ impl Client {
                 client.call(2, 0)
             })?;
         }
+        // Видимость граффити и музыка танцев пересчитываются игрой по событию без переподключения.
         if mode == Gamemode::Panopticon
-            && matches!(name.to_bytes(), b"musicInDances" | b"musicInOwnDances")
+            && matches!(
+                name.to_bytes(),
+                b"musicInDances" | b"musicInOwnDances" | b"showEntertainmentGraffiti" | b"showRoleplayGraffiti"
+            )
         {
             let _ = self.function(&[c"hook", c"Run"], |client| {
                 client.string(c"DRO.SettingChanged");

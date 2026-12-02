@@ -17,6 +17,12 @@ Werton develops and releases Panopticon Hub independently of the Shinri Trial te
 
 By default, Hub starts the installed 64-bit game directly with Steam open. If you choose **Through Steam** in Hub, select **Play Garry’s Mod (64-bit)** as the game’s launch option in Steam. The custom menu applies for that session, and Hub restores the original menu files when the game closes.
 
+The Hub window can be resized by its edges and corners; the normal size and position are restored on the next start. **F11** switches the Hub window itself to fullscreen, and **Esc** returns it to the normal size when no dialog needs that key. The animated background is controlled under **Settings → Interface**.
+
+**Launch settings** also hold the game display mode. **As in game** keeps the mode saved in the Garry’s Mod profile, including a deliberately windowed one. **Fullscreen** asks the game to start fullscreen in both launch modes.
+
+**Settings → Graffiti** hides entertainment or roleplay graffiti for you only; your own graffiti stays visible. The same switches are available in the game menu under **Interface → General** and apply without reconnecting.
+
 ### Updates
 
 Hub checks GitHub Releases and asks before installing by default. In **Settings → Updates**, choose **Ask**, **Install automatically**, or **Check manually**. **Check for updates** works in every mode. Hub verifies the downloaded installer against the SHA-256 digest published by GitHub before running it. Installation waits until Garry’s Mod closes. An all-users installation may require Windows administrator approval.
@@ -68,6 +74,14 @@ Werton разрабатывает и выпускает Panopticon Hub неза�
 4. В игровом меню откройте каталог, выберите проект, регион и сервер. Часто используемые серверы можно добавить в избранное.
 
 По умолчанию Hub запускает 64-битный Garry’s Mod напрямую. Оставьте Steam открытым. Для режима **Через Steam** выберите в библиотеке Steam **Играть в Garry’s Mod (64-bit)**. Меню Hub действует в течение сеанса. После выхода Hub восстанавливает исходные файлы меню. Выбор языка доступен в главном меню и по Esc. В настройках Workshop можно управлять подготовкой коллекции Panopticon Trial и ограничить подключаемые при запуске подписки коллекциями двух проектов.
+
+Окно Hub меняет размер за края и углы. Нормальный размер и положение восстанавливаются при следующем запуске с учётом монитора и масштаба DPI. **F11** переводит само окно Hub в полноэкранный режим, **Esc** возвращает нормальный размер, если клавиша не нужна открытому диалогу. Анимацию фона можно отключить в разделе **Настройки → Интерфейс**.
+
+В **Меню запуска → Настройки запуска** вместе со способом запуска выбирается режим экрана игры. **Как в игре** сохраняет режим из профиля Garry’s Mod, включая намеренно выбранный оконный. **Полный экран** добавляет `-fullscreen` при обоих способах запуска.
+
+**Настройки → Граффити** скрывают развлекательные или ролевые граффити только у вас; свои граффити видны всегда. Те же переключатели есть в игровом меню в разделе **Интерфейс → Общее** и применяются без переподключения. Значения хранятся в общем `data/drp.settings.txt` рабочего профиля игры.
+
+В игровом меню раздел **Экран и изображение → Экран** содержит разрешение, режим отображения и вертикальную синхронизацию в одной группе.
 
 **Настройки → Подключение → Идентификатор Shinri Hub** включает отдельный режим совместимости для серверов Shinri Trial. По умолчанию он включён; его можно выключить вручную. Та же настройка доступна в игровом меню: **Интерфейс → Общее**, до подключения. Panopticon продолжает использовать обычный протокол 24 при любом положении переключателя.
 

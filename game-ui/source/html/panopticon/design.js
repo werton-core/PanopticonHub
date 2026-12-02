@@ -308,7 +308,9 @@
         }
         container.appendChild(media);
         media.src = url;
-        if (isVideo) playback = watchLoopVideo(media, canPlay || function () { return true; }, fallback);
+        if (isVideo) playback = watchLoopVideo(media, function () {
+            return profile.animatedBackground !== false && (!canPlay || canPlay());
+        }, fallback);
         var unmount = function () {
             removeCustom();
             removeStock();
@@ -332,6 +334,7 @@
     window.PTHubGameDesign = {
         gameName: gameName,
         websiteStyle: websiteStyle,
+        animatedBackground: profile.animatedBackground !== false,
         menuMusicUrl: mediaUrl('gameMenuMusic', audioExtensions),
         loadingMusicUrl: mediaUrl('gameLoadingMusic', audioExtensions),
         loadingMusicVolume: loadingVolume / 100,
