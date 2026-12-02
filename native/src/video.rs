@@ -7,15 +7,11 @@ use windows_sys::Win32::Foundation::HMODULE;
 
 type Factory = unsafe extern "C" fn(*const c_char, *mut c_int) -> Interface;
 type GetVideoModes = unsafe extern "system" fn(Interface, *mut *const VideoMode, *mut c_int);
-type GetVideoConfig = unsafe extern "system" fn(Interface) -> *const VideoConfig;
 type ClientCommand = unsafe extern "system" fn(Interface, *const c_char);
 
 // These are the slots used by the installed x64 GameUI for these interface versions.
 const GET_VIDEO_MODES: usize = 3;
-const GET_VIDEO_CONFIG: usize = 21;
 const CLIENT_COMMAND: usize = 106;
-const WINDOWED: u32 = 1;
-const NO_WINDOW_BORDER: u32 = 1 << 16;
 
 #[repr(C)]
 struct VideoMode {
@@ -23,15 +19,6 @@ struct VideoMode {
     height: c_int,
     bits_per_pixel: c_int,
     refresh_rate: c_int,
-}
-
-// GameUI reads m_VideoMode first and m_Flags at offset 0x34 in VMaterialSystem080.
-#[repr(C)]
-struct VideoConfig {
-    width: c_int,
-    height: c_int,
-    _before_flags: [u8; 0x34 - 8],
-    flags: u32,
 }
 
 pub(super) struct EngineObject {
@@ -99,27 +86,13 @@ fn available() -> Option<BTreeSet<(c_int, c_int)>> {
     )
 }
 
-fn current() -> Option<(c_int, c_int, bool, bool)> {
-    let engine = EngineObject::get("materialsystem.dll", c"VMaterialSystem080")?;
-    let get_config: GetVideoConfig =
-        unsafe { std::mem::transmute(engine.method(GET_VIDEO_CONFIG)?) };
-    let result = unsafe { get_config(engine.interface) };
-    if module_of(result.cast()) != Some(engine.module) {
+pub fn modes(width: c_int, height: c_int, windowed: bool) -> Option<Value> {
+    let (_, _, no_caption) = super::window::video_geometry()?;
+    if !sensible_size(width, height) {
         return None;
     }
-    let config = unsafe { &*result };
-    let windowed = config.flags & WINDOWED != 0;
-    sensible_size(config.width, config.height).then_some((
-        config.width,
-        config.height,
-        windowed,
-        windowed && config.flags & NO_WINDOW_BORDER != 0,
-    ))
-}
-
-pub fn modes() -> Option<Value> {
+    let borderless = windowed && no_caption;
     let mut available = available()?;
-    let (width, height, windowed, borderless) = current()?;
     available.insert((width, height));
     let choices: Vec<_> = available
         .into_iter()
@@ -141,13 +114,46 @@ pub fn apply(width: c_int, height: c_int, mode: &[u8]) -> Option<()> {
     if !sensible_size(width, height) {
         return None;
     }
-    let active = current()?;
-    if !available()?.contains(&(width, height)) && (active.0, active.1) != (width, height) {
-        return None;
-    }
-    let command = CString::new(format!(
-        "mat_setvideomode {width} {height} {windowed} {borderless}\nmat_savechanges\n"
-    ))
-    .ok()?;
+    let supported = available()?;
+    let requested = (width, height);
+    let (width, height) = if mode == b"fullscreen" {
+        let desktop = if supported.contains(&requested) { None } else { super::window::desktop_resolution() };
+        fullscreen_resolution(&supported, requested, desktop)?
+    } else {
+        let (active_width, active_height, _) = super::window::video_geometry()?;
+        if !supported.contains(&requested) && (active_width, active_height) != requested {
+            return None;
+        }
+        requested
+    };
+    let command = CString::new(format!("mat_setvideomode {width} {height} {windowed} {borderless}\n")).ok()?;
     client_command(&command)
+}
+
+fn fullscreen_resolution(
+    supported: &BTreeSet<(c_int, c_int)>,
+    requested: (c_int, c_int),
+    desktop: Option<(c_int, c_int)>,
+) -> Option<(c_int, c_int)> {
+    if supported.contains(&requested) {
+        return Some(requested);
+    }
+    if let Some(desktop) = desktop.filter(|mode| supported.contains(mode)) {
+        return Some(desktop);
+    }
+    let (width, height) = desktop.filter(|&(w, h)| sensible_size(w, h)).unwrap_or(requested);
+    supported.iter().copied().min_by_key(|&(w, h)| w.abs_diff(width) + h.abs_diff(height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fullscreen_resolution;
+
+    #[test]
+    fn fullscreen_keeps_supported_modes_and_replaces_window_only_sizes() {
+        let modes = [(640, 480), (1280, 720), (1600, 1200)].into_iter().collect();
+        assert_eq!(fullscreen_resolution(&modes, (1280, 720), Some((1600, 1200))), Some((1280, 720)));
+        assert_eq!(fullscreen_resolution(&modes, (1536, 900), Some((1600, 1200))), Some((1600, 1200)));
+        assert_eq!(fullscreen_resolution(&modes, (1536, 900), Some((1700, 1200))), Some((1600, 1200)));
+    }
 }

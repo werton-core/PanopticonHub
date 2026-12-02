@@ -273,7 +273,7 @@ fn install_receipt() -> Option<Value> {
     if data["owner"] != "PanopticonHubSetup/1" { return None; }
     Some(data)
 }
-fn prepare_branch(
+fn prepare_installation(
     steam: &std::path::Path,
     game: &std::path::Path,
     cancel: &AtomicBool,
@@ -284,35 +284,17 @@ fn prepare_branch(
         Ok(req) => return Ok(req),
         Err(e) => e,
     };
-    if !issue.starts_with("STEAM_BETA_REQUIRED:") && !issue.starts_with("STEAM_UPDATE_PENDING:") {
+    if !issue.starts_with("STEAM_UPDATE_PENDING:") || !game_profile::steam_running(steam)? {
         return Err(issue);
     }
     game_profile::check_running_at(game)?;
     send_ui(proxy, Ui::Progress(json!({"phase":"waitingSteam"})));
-    if issue.starts_with("STEAM_BETA_REQUIRED:") {
-        let output = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-            .arg("--select-x86-64")
-            .arg(steam)
-            .arg(game)
-            .creation_flags(0x08000000)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            let _ = shell::open(OsStr::new("steam://gameproperties/4000/betas"));
-            return Err(issue);
-        }
-    }
-    // Steam owns the download and manifest. Wait until it reports a fully mounted Win64 build.
     let deadline = std::time::Instant::now() + Duration::from_secs(1800);
     loop {
         match hub_backend::steam::inspect_launch(steam, game) {
             Ok(req) => return Ok(req),
-            Err(e)
-                if e.starts_with("STEAM_BETA_REQUIRED:")
-                    || e.starts_with("STEAM_UPDATE_PENDING:") =>
-            {
-                if std::time::Instant::now() >= deadline {
+            Err(e) if e.starts_with("STEAM_UPDATE_PENDING:") => {
+                if std::time::Instant::now() >= deadline || !game_profile::steam_running(steam)? {
                     return Err(e);
                 }
             }
@@ -744,7 +726,7 @@ fn actor(
                             }
                             let preview_after_update = panopticon_enabled && workshop_pending
                                 && hub_backend::steam::inspect_launch(&steam, &game).is_err();
-                            let req = prepare_branch(&steam, &game, &cancel, &p)?;
+                            let req = prepare_installation(&steam, &game, &cancel, &p)?;
                             if preview_after_update { return Err("WORKSHOP_PREVIEW_READY".into()); }
                             game_profile::check_running_at(&req.game_root)?;
                             send_ui(&p, Ui::Progress(json!({"phase":"checkingContent"})));
@@ -1127,8 +1109,6 @@ fn main() {
         [arg, steam, root, packs, mode] if arg == "--content-worker"
             && matches!(packs.as_str(), "both" | "shinri") && matches!(mode.as_str(), "filtered" | "normal") =>
             workshop::run_at(workshop::Operation::Prepare { panopticon: packs == "both", filter: mode == "filtered" }, Path::new(steam), Path::new(root)),
-        [arg, steam, root] if arg == "--select-x86-64" =>
-            workshop::run_at(workshop::Operation::SelectBranch, Path::new(steam), Path::new(root)),
         [arg, steam, root] if matches!(arg.as_str(), "--workshop-preview" | "--workshop-subscribe") => {
             let operation = if arg == "--workshop-preview" { workshop::Operation::Preview } else { workshop::Operation::Subscribe };
             workshop::run_at(operation, Path::new(steam), Path::new(root))
@@ -1162,7 +1142,7 @@ mod tests {
     fn launch_mode_uses_the_existing_json_format() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("launch-mode.json");
-        assert_eq!(read_launch_mode(&path), game::LaunchMode::Steam);
+        assert_eq!(read_launch_mode(&path), game::LaunchMode::Direct);
         fs::write(&path, b"\"direct\"").unwrap();
         assert_eq!(read_launch_mode(&path), game::LaunchMode::Direct);
         write_launch_mode(&path, game::LaunchMode::Steam).unwrap();

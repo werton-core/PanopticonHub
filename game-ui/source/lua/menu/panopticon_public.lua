@@ -358,7 +358,8 @@ function hub.RequestBindings()
     call("STBindings", values)
 end
 function hub.RequestVideoModes()
-    local state = native and native.VideoModes and util.JSONToTable(native.VideoModes() or "")
+    local state = native and native.VideoModes
+        and util.JSONToTable(native.VideoModes(ScrW(), ScrH(), system.IsWindowed()) or "")
     if istable(state) then
         call("STVideoModes", state.modes or {}, state.current or {})
     else
@@ -608,6 +609,7 @@ function hub.ApplyBindings(raw)
 end
 function hub.ApplyVideoMode(width, height, mode)
     if native and native.ApplyVideoMode and native.ApplyVideoMode(tonumber(width), tonumber(height), mode) then
+        saveEngine(true)
         timer.Simple(0.35, hub.RequestVideoModes)
     else
         settingsError("Не удалось применить выбранный видеорежим.")

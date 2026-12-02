@@ -4,6 +4,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+pub const PUBLIC_X64_EXE: &str = "gmod_win64.exe";
+
 #[derive(Debug, Clone)]
 pub struct LaunchRequest {
     pub steam_root: PathBuf,
@@ -65,7 +67,9 @@ pub fn is_steam_directory(root: &Path) -> bool {
 }
 pub fn is_game_directory(root: &Path) -> bool {
     root.join("garrysmod").is_dir()
-        && (root.join("gmod.exe").is_file() || root.join("hl2.exe").is_file())
+        && [PUBLIC_X64_EXE, "gmod.exe", "hl2.exe"]
+            .iter()
+            .any(|name| root.join(name).is_file())
 }
 
 pub fn find_steam() -> Option<PathBuf> {
@@ -146,39 +150,38 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
     if normalized(game)? != normalized(&registered)? {
         return Err("Каталог игры не соответствует установленной Steam app4000".into());
     }
-    let branch = app
-        .get("UserConfig")
-        .and_then(|o| o.get("BetaKey"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let mounted = app
-        .get("MountedConfig")
-        .and_then(|o| o.get("BetaKey"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if branch != "x86-64" {
-        return Err("STEAM_BETA_REQUIRED: выберите ветку x86-64 в Steam и дождитесь обновления. Для Panopticon Hub в Windows GModPatchTool не нужен.".into());
+    let branch = |config| {
+        app.get(config)
+            .and_then(|o| o.get("BetaKey"))
+            .and_then(Value::as_str)
+            .filter(|key| !key.is_empty())
+            .unwrap_or("public")
+    };
+    if branch("UserConfig") != "public" {
+        return Err("STEAM_PUBLIC_REQUIRED: откройте свойства Garry’s Mod в Steam, отключите бета-версии и дождитесь обновления.".into());
     }
+    let build_id = text(app, "buildid")?;
+    let installed = number(app, "buildid")?;
+    let target = number(app, "TargetBuildID")?;
     let flags = number(app, "StateFlags")?;
-    // A suspended Workshop download can leave partial byte counts and an
-    // update result even after Steam reports the base game fully installed.
-    // Gate on the mounted build and pending changes to the game depot.
-    if mounted != "x86-64"
-        || !(flags == 4 || flags == 68)
+    // Steam может оставить TargetBuildID после загрузки. Счётчики загрузок
+    // Workshop также могут оставаться ненулевыми при полностью готовой игре.
+    if branch("MountedConfig") != "public"
+        || !matches!(flags, 4 | 68)
         || number(app, "StagingSize")? != 0
-        || number(app, "TargetBuildID")? != 0
+        || (target != 0 && target != installed)
     {
-        return Err("STEAM_UPDATE_PENDING: дождитесь окончания загрузки ветки x86-64 в разделе «Загрузки» Steam.".into());
+        return Err("STEAM_UPDATE_PENDING: дождитесь окончания обновления Garry’s Mod в разделе «Загрузки» Steam.".into());
     }
-    for filename in [
-        "gmod.exe",
-        "engine.dll",
-        "client.dll",
-        "launcher.dll",
-        "lua_shared.dll",
-        "steam_api64.dll",
+    for relative in [
+        PUBLIC_X64_EXE,
+        "bin/win64/engine.dll",
+        "bin/win64/launcher.dll",
+        "bin/win64/steam_api64.dll",
+        "garrysmod/bin/win64/client.dll",
+        "garrysmod/bin/win64/lua_shared.dll",
     ] {
-        check_amd64(&game.join("bin/win64").join(filename))
+        check_amd64(&game.join(relative))
             .map_err(|error| format!("STEAM_X64_INSTALL_INVALID: {error}"))?;
     }
     if !game.join("garrysmod/gameinfo.txt").is_file() {
@@ -189,9 +192,9 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
     Ok(LaunchRequest {
         steam_root: steam.into(),
         game_root: game.into(),
-        executable: game.join("bin/win64/gmod.exe"),
-        branch: branch.into(),
-        build_id: text(app, "buildid")?.into(),
+        executable: game.join(PUBLIC_X64_EXE),
+        branch: "public".into(),
+        build_id: build_id.into(),
     })
 }
 
@@ -484,14 +487,14 @@ mod tests {
     }
 
     #[test]
-    fn launch_requires_installed_beta_complete_update_and_real_amd64() {
+    fn launch_requires_public_complete_update_and_real_amd64() {
         let root =
             std::env::temp_dir().join(format!("panopticon-steam-fixture-{}", std::process::id()));
         let game = root.join("steamapps/common/GarrysMod");
         assert!(inspect_launch(&root.join("no-steam"), &game)
             .unwrap_err()
             .starts_with("STEAM_NOT_FOUND"));
-        std::fs::create_dir_all(game.join("garrysmod")).unwrap();
+        std::fs::create_dir_all(game.join("garrysmod/bin/win64")).unwrap();
         std::fs::create_dir_all(game.join("bin/win64")).unwrap();
         std::fs::write(root.join("steam.exe"), []).unwrap();
         std::fs::write(game.join("gmod.exe"), []).unwrap();
@@ -507,15 +510,15 @@ mod tests {
         bytes[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
         bytes[216..220].copy_from_slice(&32u32.to_le_bytes());
         bytes[220..224].copy_from_slice(&256u32.to_le_bytes());
-        for name in [
-            "gmod.exe",
-            "engine.dll",
-            "client.dll",
-            "launcher.dll",
-            "lua_shared.dll",
-            "steam_api64.dll",
+        for path in [
+            PUBLIC_X64_EXE,
+            "bin/win64/engine.dll",
+            "bin/win64/launcher.dll",
+            "bin/win64/steam_api64.dll",
+            "garrysmod/bin/win64/client.dll",
+            "garrysmod/bin/win64/lua_shared.dll",
         ] {
-            std::fs::write(game.join("bin/win64").join(name), &bytes).unwrap();
+            std::fs::write(game.join(path), &bytes).unwrap();
         }
         let manifest = root.join("steamapps/appmanifest_4000.acf");
         let write = |branch: &str, mounted: &str, flags: u32, extra: &str| {
@@ -527,16 +530,18 @@ mod tests {
             )
             .unwrap()
         };
-        write("public", "public", 4, "");
-        assert!(inspect_launch(&root, &game)
-            .unwrap_err()
-            .starts_with("STEAM_BETA_REQUIRED:"));
-        write("x86-64", "public", 4, "");
+        for branch in ["x86-64", "dev", "prerelease"] {
+            write(branch, branch, 4, "");
+            assert!(inspect_launch(&root, &game)
+                .unwrap_err()
+                .starts_with("STEAM_PUBLIC_REQUIRED:"));
+        }
+        write("public", "x86-64", 4, "");
         assert!(inspect_launch(&root, &game)
             .unwrap_err()
             .starts_with("STEAM_UPDATE_PENDING:"));
         for (flags, extra) in [(6, ""), (4, r#""TargetBuildID" "456""#), (4, r#""StagingSize" "50""#)] {
-            write("x86-64", "x86-64", flags, extra);
+            write("public", "public", flags, extra);
             assert!(inspect_launch(&root, &game)
                 .unwrap_err()
                 .starts_with("STEAM_UPDATE_PENDING:"));
@@ -546,14 +551,19 @@ mod tests {
             "BytesToDownload" "3169280032" "BytesDownloaded" "494153392"
             "BytesToStage" "7118141218" "BytesStaged" "1102037802"
         "#;
-        for flags in [4, 68] {
-            write("x86-64", "x86-64", flags, suspended_workshop);
+        for (branch, mounted, flags, extra) in [
+            ("", "", 4, ""),
+            ("public", "public", 4, r#""TargetBuildID" "123""#),
+            ("public", "", 68, suspended_workshop),
+        ] {
+            write(branch, mounted, flags, extra);
             let request = inspect_launch(&root, &game).unwrap();
+            assert_eq!(request.branch, "public");
             assert_eq!(request.build_id, "123");
-            assert_eq!(request.executable, game.join("bin/win64/gmod.exe"));
+            assert_eq!(request.executable, game.join(PUBLIC_X64_EXE));
         }
         bytes[68..70].copy_from_slice(&0x14cu16.to_le_bytes());
-        std::fs::write(game.join("bin/win64/gmod.exe"), &bytes).unwrap();
+        std::fs::write(game.join(PUBLIC_X64_EXE), &bytes).unwrap();
         assert!(inspect_launch(&root, &game)
             .unwrap_err()
             .starts_with("STEAM_X64_INSTALL_INVALID:"));

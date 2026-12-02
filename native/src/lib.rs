@@ -338,7 +338,10 @@ unsafe extern "C" fn window_media_visible(lua: Lua) -> c_int {
 
 unsafe extern "C" fn video_modes(lua: Lua) -> c_int {
     let Some(api) = LuaApi::get() else { return 0 };
-    unsafe { api.json(lua, video::modes()) }
+    let width = unsafe { (api.read_number)(lua, 1) } as c_int;
+    let height = unsafe { (api.read_number)(lua, 2) } as c_int;
+    let windowed = unsafe { (api.read_boolean)(lua, 3) } != 0;
+    unsafe { api.json(lua, video::modes(width, height, windowed)) }
 }
 
 unsafe extern "C" fn voice_settings(lua: Lua) -> c_int {

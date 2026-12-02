@@ -84,19 +84,13 @@ fn stock_config(executable: &Path, launched: bool) -> io::Result<PathBuf> {
             .and_then(|component| component.to_str())
             .is_some_and(|component| component.eq_ignore_ascii_case(name))
     }
-    let mut path = executable.ancestors();
-    if !launched
-        || !executable.is_absolute()
-        || !path.next().is_some_and(|path| named(path, "gmod.exe"))
-        || !path.next().is_some_and(|path| named(path, "win64"))
-        || !path.next().is_some_and(|path| named(path, "bin"))
-    {
+    if !launched || !executable.is_absolute() || !named(executable, hub_backend::steam::PUBLIC_X64_EXE) {
         return Err(io::Error::other(
             "Garry’s Mod запущен вне сеанса Panopticon Hub.",
         ));
     }
-    let root = path
-        .next()
+    let root = executable
+        .parent()
         .ok_or_else(|| io::Error::other("Не найден каталог Garry’s Mod."))?;
     let game = root.join("garrysmod");
     let session = game.join(".panopticon-stock-session.json");
@@ -370,7 +364,7 @@ mod tests {
     fn resolves_only_stock_executable_with_active_session() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let executable = root.join("bin/win64/gmod.exe");
+        let executable = root.join(hub_backend::steam::PUBLIC_X64_EXE);
         fs::create_dir(root.join("garrysmod")).unwrap();
         assert!(stock_config(&executable, true).is_err());
         fs::write(root.join("garrysmod/.panopticon-stock-session.json"), "{}").unwrap();
@@ -379,6 +373,8 @@ mod tests {
             stock_config(&executable, true).unwrap(),
             root.join("garrysmod/data/drp.settings.txt")
         );
-        assert!(stock_config(&root.join("bin/win64/PanopticonGame.exe"), true).is_err());
+        for name in ["gmod.exe", "bin/win64/gmod.exe", "PanopticonGame.exe"] {
+            assert!(stock_config(&root.join(name), true).is_err());
+        }
     }
 }

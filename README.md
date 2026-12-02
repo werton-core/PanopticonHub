@@ -10,12 +10,12 @@ Werton develops and releases Panopticon Hub independently of the Shinri Trial te
 
 ### Install and play
 
-1. Install Garry’s Mod through Steam on 64-bit Windows. In **Library → Garry’s Mod → Properties → Betas**, select **x86-64** and wait for Steam to finish updating. The launcher window uses the Microsoft Edge WebView2 Runtime.
+1. Install Garry’s Mod through Steam on 64-bit Windows. In **Library → Garry’s Mod → Properties → Betas**, select **None** and wait for Steam to finish updating. The launcher window uses the Microsoft Edge WebView2 Runtime.
 2. Download **PanopticonHubSetup.exe** from the [latest GitHub release](https://github.com/werton-core/PanopticonHub/releases/latest) and run the installer.
 3. With Steam open and signed in, start **Panopticon Hub**. Follow the first-run prompts and choose whether to prepare the optional Panopticon Trial Workshop collection. Use **Play** to start the game.
 4. Open the server browser in the game menu to choose a community, region, and server.
 
-Hub launches the installed 64-bit game through Steam. The custom menu applies for that session, and Hub restores the original menu files when the game closes.
+By default, Hub starts the installed 64-bit game directly with Steam open. If you choose **Through Steam** in Hub, select **Play Garry’s Mod (64-bit)** as the game’s launch option in Steam. The custom menu applies for that session, and Hub restores the original menu files when the game closes.
 
 ### Updates
 
@@ -62,12 +62,12 @@ Werton разрабатывает и выпускает Panopticon Hub неза�
 
 ### Установка и запуск
 
-1. Установите Garry’s Mod через Steam на 64-битной Windows. В библиотеке откройте **Garry’s Mod → Свойства → Бета-версии**, выберите **x86-64** и дождитесь завершения загрузки. Для окна лаунчера требуется Microsoft Edge WebView2 Runtime.
+1. Установите Garry’s Mod через Steam на 64-битной Windows. В библиотеке откройте **Garry’s Mod → Свойства → Бета-версии**, выберите **Нет** и дождитесь завершения загрузки. Для окна лаунчера требуется Microsoft Edge WebView2 Runtime.
 2. Скачайте **PanopticonHubSetup.exe** из [последнего релиза на GitHub](https://github.com/werton-core/PanopticonHub/releases/latest) и запустите установщик.
 3. Войдите в Steam и откройте **Panopticon Hub**. При первом запуске можно выбрать тему и решить, скачивать ли коллекцию Panopticon Trial из Steam Workshop. Кнопка **Играть** запускает Garry’s Mod.
 4. В игровом меню откройте каталог, выберите проект, регион и сервер. Часто используемые серверы можно добавить в избранное.
 
-Hub запускает установленный 64-битный Garry’s Mod через Steam. Меню Hub действует в течение сеанса. После выхода Hub восстанавливает исходные файлы меню. Выбор языка доступен в главном меню и по Esc. В настройках Workshop можно управлять подготовкой коллекции Panopticon Trial и ограничить подключаемые при запуске подписки коллекциями двух проектов.
+По умолчанию Hub запускает 64-битный Garry’s Mod напрямую. Оставьте Steam открытым. Для режима **Через Steam** выберите в библиотеке Steam **Играть в Garry’s Mod (64-bit)**. Меню Hub действует в течение сеанса. После выхода Hub восстанавливает исходные файлы меню. Выбор языка доступен в главном меню и по Esc. В настройках Workshop можно управлять подготовкой коллекции Panopticon Trial и ограничить подключаемые при запуске подписки коллекциями двух проектов.
 
 **Настройки → Подключение → Идентификатор Shinri Hub** включает отдельный режим совместимости для серверов Shinri Trial. По умолчанию он включён; его можно выключить вручную. Та же настройка доступна в игровом меню: **Интерфейс → Общее**, до подключения. Panopticon продолжает использовать обычный протокол 24 при любом положении переключателя.
 

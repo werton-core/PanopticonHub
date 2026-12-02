@@ -467,16 +467,16 @@ struct LaunchOptions {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LaunchMode {
-    #[default]
     Steam,
+    #[default]
     Direct,
 }
 
 impl LaunchMode {
     pub fn timeout_message(self) -> String {
         let hint = match self {
-            Self::Steam => "Если Steam предложил вариант запуска, выберите 64-bit.",
-            Self::Direct => "Проверьте, что Steam запущен и игра установлена в ветке x86-64.",
+            Self::Steam => "Выберите «Играть в Garry’s Mod (64-bit)» в Steam или переключите Hub на прямой запуск.",
+            Self::Direct => "Проверьте, что Steam запущен и Garry’s Mod установлен без бета-версий.",
         };
         format!(
             "LAUNCH_TIMEOUT: Garry’s Mod не открыл окно за {} секунд. {hint}",
@@ -628,7 +628,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
             }
             Command::new(&request.executable)
                 .current_dir(game_root)
-                .args(["-steam", "-game", "garrysmod", "-novid", "-panopticon-hub-session"])
+                .args(["-steam", "-novid", "-panopticon-hub-session"])
                 .creation_flags(0x08000000)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -650,11 +650,17 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         let _ = writeln!(std::io::stdout().lock(), "STATUS waitingGame");
         let deadline = Instant::now() + GAME_START_TIMEOUT;
         let expected_pid = (launch_mode == LaunchMode::Direct).then(|| launcher.id());
+        let steam_x86 = game_root.join("gmod.exe");
         let client = loop {
             if let Some(client) = game_profile::find_client(&request.executable, expected_pid)
                 .map_err(|err| format!("Не удалось найти окно Garry’s Mod: {err}"))?
             {
                 break client;
+            }
+            if launch_mode == LaunchMode::Steam && steam_x86.is_file()
+                && game_profile::find_client(&steam_x86, None).ok().flatten().is_some()
+            {
+                return Err("Steam запустил 32-битный Garry’s Mod. Закройте игру и выберите в Steam вариант «Играть в Garry’s Mod (64-bit)» или включите прямой запуск в Hub.".into());
             }
             let exit = launcher.try_wait().map_err(|err| err.to_string())?;
             if cancel.load(Ordering::Acquire) && launch_mode == LaunchMode::Direct {
@@ -819,11 +825,11 @@ mod tests {
     }
 
     #[test]
-    fn legacy_launch_options_default_to_steam() {
+    fn legacy_launch_options_default_to_direct_x64() {
         let options: LaunchOptions = serde_json::from_str(
             r#"{"allowed":[],"blocked":[],"unavailable":[],"skip_loading_screen":false}"#,
         ).unwrap();
-        assert_eq!(options.launch_mode, LaunchMode::Steam);
+        assert_eq!(options.launch_mode, LaunchMode::Direct);
     }
 
     #[test]

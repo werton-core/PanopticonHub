@@ -8,7 +8,11 @@ use std::{
     ptr,
 };
 use windows_sys::Win32::{
-    Foundation::{BOOL, HMODULE, HWND, LPARAM},
+    Foundation::{BOOL, HMODULE, HWND, LPARAM, RECT},
+    Graphics::Gdi::{
+        EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW, ENUM_REGISTRY_SETTINGS,
+        MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    },
     System::{
         LibraryLoader::{
             GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
@@ -17,10 +21,11 @@ use windows_sys::Win32::{
         Threading::GetCurrentProcessId,
     },
     UI::WindowsAndMessaging::{
-        DestroyIcon, EnumWindows, GetClassNameW, GetSystemMetrics, GetWindow, GetWindowTextW,
+        DestroyIcon, EnumWindows, GetClassNameW, GetClientRect, GetSystemMetrics, GetWindow,
+        GetWindowLongW, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, LoadImageW, SendMessageW, SetWindowTextW,
-        GW_OWNER, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, SM_CXICON, SM_CXSMICON,
-        SM_CYICON, SM_CYSMICON, WM_GETICON, WM_SETICON,
+        GWL_STYLE, GW_OWNER, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, SM_CXICON, SM_CXSMICON,
+        SM_CYICON, SM_CYSMICON, WM_GETICON, WM_SETICON, WS_CAPTION,
     },
 };
 
@@ -218,6 +223,34 @@ fn game_window() -> Option<HWND> {
         cached.set(search.window);
         (!search.window.is_null()).then_some(search.window)
     })
+}
+
+pub(super) fn video_geometry() -> Option<(i32, i32, bool)> {
+    let window = game_window()?;
+    let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if unsafe { GetClientRect(window, &mut area) } == 0 {
+        return None;
+    }
+    let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32;
+    Some((area.right - area.left, area.bottom - area.top, style & WS_CAPTION != WS_CAPTION))
+}
+
+pub(super) fn desktop_resolution() -> Option<(i32, i32)> {
+    let monitor = unsafe { MonitorFromWindow(game_window()?, MONITOR_DEFAULTTONEAREST) };
+    if monitor.is_null() {
+        return None;
+    }
+    let mut info: MONITORINFOEXW = unsafe { std::mem::zeroed() };
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo) } == 0 {
+        return None;
+    }
+    let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+    mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    if unsafe { EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_REGISTRY_SETTINGS, &mut mode) } == 0 {
+        return None;
+    }
+    Some((i32::try_from(mode.dmPelsWidth).ok()?, i32::try_from(mode.dmPelsHeight).ok()?))
 }
 
 pub fn visible() -> Option<bool> {

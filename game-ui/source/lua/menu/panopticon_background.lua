@@ -20,9 +20,12 @@ do
 end
 
 do
-    local getLoadPanel = GetLoadPanel
-    local bridgedPanel
+    local bridgeInstalled, bridgedPanel
     local defaultLoadingPage = "asset://garrysmod/html/loading.html"
+    local lastHTML, lastStatus, previousStatus
+    local escapeDown = input.IsKeyDown(KEY_ESCAPE)
+    local hideIndicator, nextIndicatorCheck = false, 0
+    local wasLoading = false
 
     local function publishLoading(loading)
         if not IsValid(pnlMainMenu) then return end
@@ -30,7 +33,10 @@ do
             "); if (window.SetLoading) window.SetLoading(" .. tostring(loading) .. ")")
     end
 
-    if type(getLoadPanel) == "function" then
+    local function installLoadingBridge()
+        if bridgeInstalled or type(GetLoadPanel) ~= "function" then return end
+        local getLoadPanel = GetLoadPanel
+        bridgeInstalled = true
         function GetLoadPanel()
             local panel = getLoadPanel()
             if not IsValid(panel) or panel == bridgedPanel then return panel end
@@ -38,33 +44,24 @@ do
             if type(checkStatus) ~= "function" then return panel end
             bridgedPanel = panel
 
-            local activate, deactivate, think = panel.OnActivate, panel.OnDeactivate, panel.Think
-            local hideIndicator, escapeDown
+            local activate, deactivate = panel.OnActivate, panel.OnDeactivate
             function panel:OnActivate()
+                lastHTML, lastStatus = nil, nil
+                escapeDown = input.IsKeyDown(KEY_ESCAPE)
+                nextIndicatorCheck = 0
                 activate(self)
                 if IsValid(self.HTML) then publishLoading(true) end
-                local native = PanopticonNative
-                hideIndicator = native and native.GetLoadingIndicator and native.HideLoadingDialog
-                    and native.GetLoadingIndicator() == false
-                escapeDown = input.IsKeyDown(KEY_ESCAPE)
             end
 
             function panel:OnDeactivate()
+                previousStatus = lastStatus
                 deactivate(self)
+                self.OldStatus = nil
+                self.JavascriptRun = nil
+                lastHTML, lastStatus = nil, nil
                 publishLoading(false)
             end
 
-            function panel:Think()
-                think(self)
-                if not hideIndicator or not IsInLoading() then return end
-                local pressed = input.IsKeyDown(KEY_ESCAPE)
-                if PanopticonNative.HideLoadingDialog() and pressed and not escapeDown then
-                    CancelLoading()
-                end
-                escapeDown = pressed
-            end
-
-            local lastHTML, lastStatus
             function panel:CheckForStatusChanges()
                 local html = self.HTML
                 if self.LoadedURL ~= defaultLoadingPage or not IsValid(html) then
@@ -73,8 +70,12 @@ do
                 end
                 if html:IsLoading() then return end
 
-                -- The stock Lua callback strips the engine's FastDL/ServerDL queue position.
+                -- После отмены движок может на короткое время вернуть текст прежней загрузки.
                 local status = GetLoadStatus() or ""
+                if previousStatus then
+                    if status == previousStatus then return end
+                    previousStatus = nil
+                end
                 if html == lastHTML and status == lastStatus then return end
                 lastHTML, lastStatus = html, status
                 self:RunJavascript("if (window.STLoadingStatus) window.STLoadingStatus('" .. status:JavascriptSafe() .. "')")
@@ -83,4 +84,36 @@ do
             return panel
         end
     end
+    installLoadingBridge()
+
+    -- Штатное окно может появиться заново после отмены или повторного входа.
+    hook.Add("Think", "PanopticonHub.LoadingIndicator", function()
+        installLoadingBridge()
+        local pressed = input.IsKeyDown(KEY_ESCAPE)
+        local cancel = pressed and not escapeDown
+        escapeDown = pressed
+        local loading = IsInLoading()
+        if loading ~= wasLoading then
+            wasLoading = loading
+            nextIndicatorCheck = 0
+            if not bridgeInstalled then publishLoading(loading) end
+        end
+        if not loading then return end
+        local native = PanopticonNative
+        if not native or not native.GetLoadingIndicator or not native.HideLoadingDialog then return end
+        local now = SysTime()
+        if now >= nextIndicatorCheck then
+            hideIndicator = native.GetLoadingIndicator() == false
+            nextIndicatorCheck = now + 0.25
+        end
+        if not hideIndicator then return end
+        native.HideLoadingDialog()
+        if cancel then
+            if type(CancelLoading) == "function" then
+                CancelLoading()
+            else
+                RunConsoleCommand("disconnect")
+            end
+        end
+    end)
 end

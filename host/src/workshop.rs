@@ -41,7 +41,6 @@ impl Drop for Session {
 pub enum Operation {
     Prepare { panopticon: bool, filter: bool },
     Verify,
-    SelectBranch,
     Preview,
     Subscribe,
 }
@@ -151,20 +150,7 @@ pub fn run(op: Operation) -> Result<(), String> {
 }
 
 pub fn run_at(op: Operation, steam_root: &Path, game: &Path) -> Result<(), String> {
-    let root = if op == Operation::SelectBranch {
-        // Only the Steam-registered app may supply the Steamworks library.
-        match steam::inspect_launch(steam_root, game) {
-            Ok(_) => return Ok(()),
-            Err(e) if e.starts_with("STEAM_UPDATE_PENDING:") => return Ok(()),
-            Err(e) if e.starts_with("STEAM_BETA_REQUIRED:") => {}
-            Err(e) => return Err(e),
-        }
-        crate::game_profile::check_running_at(game)?;
-        steam::check_amd64(&game.join("bin/win64/steam_api64.dll"))?;
-        game.to_owned()
-    } else {
-        steam::inspect_launch(steam_root, game)?.game_root
-    };
+    let root = steam::inspect_launch(steam_root, game)?.game_root;
     let check = op == Operation::Verify;
     let collections: Collections = serde_json::from_str(include_str!("../assets/workshop.json"))
         .map_err(|error| error.to_string())?;
@@ -200,17 +186,6 @@ pub fn run_at(op: Operation, steam_root: &Path, game: &Path) -> Result<(), Strin
             sym::<unsafe extern "C" fn(Ptr) -> bool>(&lib, b"SteamAPI_ISteamUser_BLoggedOn")?;
         if !logged(user) || !license(apps, 4000) {
             return Err("Требуется вход в Steam с лицензией Garry’s Mod.".into());
-        }
-        if op == Operation::SelectBranch {
-            let select = sym::<unsafe extern "C" fn(Ptr, *const c_char) -> bool>(
-                &lib,
-                b"SteamAPI_ISteamApps_SetActiveBeta",
-            )?;
-            return if select(apps, c"x86-64".as_ptr()) {
-                Ok(())
-            } else {
-                Err("Steam отклонил переключение на x86-64.".into())
-            };
         }
         let ugc = sym::<unsafe extern "C" fn() -> Ptr>(&lib, b"SteamAPI_SteamUGC_v021")?();
         if ugc.is_null() { return Err("Steam Workshop недоступен.".into()); }

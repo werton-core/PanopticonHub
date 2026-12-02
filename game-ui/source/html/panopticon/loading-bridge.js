@@ -19,6 +19,7 @@
     var lang = 'ru';
     var tipTitle = '', tipText = '';
     var status = '', hasNativeStatus = false;
+    var destination = '';
     var framePending = false;
 
     function paint() {
@@ -70,6 +71,12 @@
     }
 
     window.GameDetails = function (name, url, map, maxPlayers, steamId, mode, volume, language, title) {
+        var nextDestination = JSON.stringify([name, url, map]);
+        if (destination && destination !== nextDestination) {
+            status = '';
+            hasNativeStatus = false;
+        }
+        destination = nextDestination;
         tipTitle = name || (window.PTHubGameDesign && window.PTHubGameDesign.gameName) || 'Panopticon Hub';
         tipText = [title || mode || "Garry's Mod", map].filter(Boolean).join(' · ');
         if (language) lang = language;

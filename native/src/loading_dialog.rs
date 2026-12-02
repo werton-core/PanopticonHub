@@ -1,6 +1,6 @@
 use super::{video::EngineObject, Interface};
 use std::{
-    cell::OnceCell,
+    cell::RefCell,
     ffi::{c_char, c_int, CStr},
 };
 
@@ -88,40 +88,38 @@ impl GameUi {
         progress && cancel
     }
 
-    fn find(&self, panel: Panel, depth: u8) -> Option<Panel> {
-        let mut children = self.children(panel);
-        children
-            .find(|&child| self.is_progress_dialog(child))
-            .or_else(|| {
-                if depth == 0 {
-                    return None;
-                }
-                self.children(panel)
-                    .filter(|&child| self.visible(child))
-                    .find_map(|child| self.find(child, depth - 1))
-            })
+    fn hide_visible_progress(&self, panel: Panel, depth: u8) -> bool {
+        let mut hidden = false;
+        for child in self.children(panel) {
+            if !self.visible(child) {
+                continue;
+            }
+            if self.is_progress_dialog(child) {
+                unsafe { (self.set_visible)(self.panels.interface, child, false) };
+                hidden |= !self.visible(child);
+            } else if depth != 0 {
+                hidden |= self.hide_visible_progress(child, depth - 1);
+            }
+        }
+        hidden
     }
 
     fn hide(&self) -> bool {
         let root = unsafe { (self.get_panel)(self.engine.interface, GAME_UI) };
-        let Some(dialog) = (root != 0).then(|| self.find(root, 2)).flatten() else {
-            return false;
-        };
-        if self.visible(dialog) {
-            unsafe { (self.set_visible)(self.panels.interface, dialog, false) };
-        }
-        !self.visible(dialog)
+        root != 0 && self.hide_visible_progress(root, 2)
     }
 }
 
 thread_local! {
-    static GAME_UI_API: OnceCell<Option<GameUi>> = const { OnceCell::new() };
+    static GAME_UI_API: RefCell<Option<GameUi>> = const { RefCell::new(None) };
 }
 
 pub(super) fn hide() -> bool {
     GAME_UI_API.with(|api| {
-        api.get_or_init(GameUi::load)
-            .as_ref()
-            .is_some_and(GameUi::hide)
+        let mut api = api.borrow_mut();
+        if api.is_none() {
+            *api = GameUi::load();
+        }
+        api.as_ref().is_some_and(GameUi::hide)
     })
 }
