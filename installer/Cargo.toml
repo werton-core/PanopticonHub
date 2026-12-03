@@ -1,6 +1,6 @@
 [package]
 name = "panopticon-setup"
-version = "0.2.53"
+version = "0.2.54"
 edition = "2021"
 build = "build.rs"
 

@@ -10,12 +10,12 @@ Werton develops and releases Panopticon Hub independently of the Shinri Trial te
 
 ### Install and play
 
-1. Install Garry’s Mod through Steam on 64-bit Windows. In **Library → Garry’s Mod → Properties → Betas**, select **None** and wait for Steam to finish updating. The launcher window uses the Microsoft Edge WebView2 Runtime.
+1. Install Garry’s Mod through Steam on 64-bit Windows. Hub supports the standard branch (`public`) and the **x86-64** beta. To change branches, use **Library → Garry’s Mod → Properties → Betas** and wait for Steam to finish downloading. The launcher window uses the Microsoft Edge WebView2 Runtime.
 2. Download **PanopticonHubSetup.exe** from the [latest GitHub release](https://github.com/werton-core/PanopticonHub/releases/latest) and run the installer.
 3. With Steam open and signed in, start **Panopticon Hub**. Follow the first-run prompts and choose whether to prepare the optional Panopticon Trial Workshop collection. Use **Play** to start the game.
 4. Open the server browser in the game menu to choose a community, region, and server.
 
-By default, Hub starts the installed 64-bit game directly with Steam open. If you choose **Through Steam** in Hub, select **Play Garry’s Mod (64-bit)** as the game’s launch option in Steam. The custom menu applies for that session, and Hub restores the original menu files when the game closes.
+Hub automatically detects the installed branch. By default, it starts the 64-bit game directly with Steam open. In **Through Steam** mode, choose the 64-bit launch option if Steam prompts you. The custom menu applies for that session, and Hub restores the original menu files when the game closes.
 
 The Hub window can be resized by its edges and corners; the normal size and position are restored on the next start. **F11** switches the Hub window itself to fullscreen, and **Esc** returns it to the normal size when no dialog needs that key. The animated background is controlled under **Settings → Interface**.
 
@@ -68,12 +68,12 @@ Werton разрабатывает и выпускает Panopticon Hub неза�
 
 ### Установка и запуск
 
-1. Установите Garry’s Mod через Steam на 64-битной Windows. В библиотеке откройте **Garry’s Mod → Свойства → Бета-версии**, выберите **Нет** и дождитесь завершения загрузки. Для окна лаунчера требуется Microsoft Edge WebView2 Runtime.
+1. Установите Garry’s Mod через Steam на 64-битной Windows. Hub поддерживает стандартную общедоступную версию (`public`) и бету **x86-64**. Если меняете ветку в разделе **Библиотека → Garry’s Mod → Свойства → Бета-версии**, дождитесь окончания загрузки. Для окна лаунчера требуется Microsoft Edge WebView2 Runtime.
 2. Скачайте **PanopticonHubSetup.exe** из [последнего релиза на GitHub](https://github.com/werton-core/PanopticonHub/releases/latest) и запустите установщик.
 3. Войдите в Steam и откройте **Panopticon Hub**. При первом запуске можно выбрать тему и решить, скачивать ли коллекцию Panopticon Trial из Steam Workshop. Кнопка **Играть** запускает Garry’s Mod.
 4. В игровом меню откройте каталог, выберите проект, регион и сервер. Часто используемые серверы можно добавить в избранное.
 
-По умолчанию Hub запускает 64-битный Garry’s Mod напрямую. Оставьте Steam открытым. Для режима **Через Steam** выберите в библиотеке Steam **Играть в Garry’s Mod (64-bit)**. Меню Hub действует в течение сеанса. После выхода Hub восстанавливает исходные файлы меню. Выбор языка доступен в главном меню и по Esc. В настройках Workshop можно управлять подготовкой коллекции Panopticon Trial и ограничить подключаемые при запуске подписки коллекциями двух проектов.
+Hub автоматически определяет установленную ветку. По умолчанию он запускает 64-битный Garry’s Mod напрямую. Оставьте Steam открытым. В режиме **Через Steam** выберите 64-битный вариант запуска, если Steam предложит выбор. Меню Hub действует в течение сеанса. После выхода Hub восстанавливает исходные файлы меню. Выбор языка доступен в главном меню и по Esc. В настройках Workshop можно управлять подготовкой коллекции Panopticon Trial и ограничить подключаемые при запуске подписки коллекциями двух проектов.
 
 Окно Hub меняет размер за края и углы. Нормальный размер и положение восстанавливаются при следующем запуске с учётом монитора и масштаба DPI. **F11** переводит само окно Hub в полноэкранный режим, **Esc** возвращает нормальный размер, если клавиша не нужна открытому диалогу. Анимацию фона можно отключить в разделе **Настройки → Интерфейс**.
 

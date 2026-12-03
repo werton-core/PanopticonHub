@@ -81,19 +81,13 @@ fn read_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn stock_config(executable: &Path, launched: bool) -> io::Result<PathBuf> {
-    fn named(path: &Path, name: &str) -> bool {
-        path.file_name()
-            .and_then(|component| component.to_str())
-            .is_some_and(|component| component.eq_ignore_ascii_case(name))
-    }
-    if !launched || !executable.is_absolute() || !named(executable, hub_backend::steam::PUBLIC_X64_EXE) {
+    if !launched {
         return Err(io::Error::other(
             "Garry’s Mod запущен вне сеанса Panopticon Hub.",
         ));
     }
-    let root = executable
-        .parent()
-        .ok_or_else(|| io::Error::other("Не найден каталог Garry’s Mod."))?;
+    let root = hub_backend::steam::x64_game_root(executable)
+        .ok_or_else(|| io::Error::other("Не найден каталог штатного Garry’s Mod x64."))?;
     let game = root.join("garrysmod");
     let session = game.join(".panopticon-stock-session.json");
     check_path(&session)?;
@@ -382,16 +376,18 @@ mod tests {
     fn resolves_only_stock_executable_with_active_session() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let executable = root.join(hub_backend::steam::PUBLIC_X64_EXE);
         fs::create_dir(root.join("garrysmod")).unwrap();
-        assert!(stock_config(&executable, true).is_err());
+        let executables = [hub_backend::steam::PUBLIC_X64_EXE, hub_backend::steam::BETA_X64_EXE];
+        for path in executables {
+            assert!(stock_config(&root.join(path), true).is_err());
+        }
         fs::write(root.join("garrysmod/.panopticon-stock-session.json"), "{}").unwrap();
-        assert!(stock_config(&executable, false).is_err());
-        assert_eq!(
-            stock_config(&executable, true).unwrap(),
-            root.join("garrysmod/data/drp.settings.txt")
-        );
-        for name in ["gmod.exe", "bin/win64/gmod.exe", "PanopticonGame.exe"] {
+        for path in executables {
+            let executable = root.join(path);
+            assert!(stock_config(&executable, false).is_err());
+            assert_eq!(stock_config(&executable, true).unwrap(), root.join("garrysmod/data/drp.settings.txt"));
+        }
+        for name in ["gmod.exe", "bin/gmod.exe", "other/win64/gmod.exe", "PanopticonGame.exe"] {
             assert!(stock_config(&root.join(name), true).is_err());
         }
     }

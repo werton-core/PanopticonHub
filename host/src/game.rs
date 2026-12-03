@@ -499,8 +499,8 @@ pub enum LaunchMode {
 impl LaunchMode {
     pub fn timeout_message(self) -> String {
         let hint = match self {
-            Self::Steam => "Выберите «Играть в Garry’s Mod (64-bit)» в Steam или переключите Hub на прямой запуск.",
-            Self::Direct => "Проверьте, что Steam запущен и Garry’s Mod установлен без бета-версий.",
+            Self::Steam => "Выберите 64-битный вариант запуска текущей ветки в Steam или включите прямой запуск в Hub.",
+            Self::Direct => "Проверьте, что Steam запущен и загрузка Garry’s Mod завершена.",
         };
         format!(
             "LAUNCH_TIMEOUT: Garry’s Mod не открыл окно за {} секунд. {hint}",
@@ -640,7 +640,9 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         apply_media(&root, &session.entries[assets.len()..], game_media)?;
         game_profile::check_running_at(game_root)?;
         let refreshed = steam::inspect_launch(steam_root, game_root)?;
-        if refreshed.build_id != request.build_id || refreshed.executable != request.executable {
+        if refreshed.branch != request.branch || refreshed.build_id != request.build_id
+            || refreshed.executable != request.executable
+        {
             return Err("Steam обновил Garry’s Mod при подготовке. Запустите игру ещё раз.".into());
         }
         check_cancel(&cancel)?;
@@ -653,7 +655,9 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
             }
             Command::new(&request.executable)
                 .current_dir(game_root)
-                .args(["-steam", "-novid", "-panopticon-hub-session"])
+                .arg("-steam")
+                .args(request.branch.game_arguments())
+                .args(["-novid", "-panopticon-hub-session"])
                 .args(display_mode.arguments())
                 .creation_flags(0x08000000)
                 .stdin(Stdio::null())
@@ -677,7 +681,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         let _ = writeln!(std::io::stdout().lock(), "STATUS waitingGame");
         let deadline = Instant::now() + GAME_START_TIMEOUT;
         let expected_pid = (launch_mode == LaunchMode::Direct).then(|| launcher.id());
-        let steam_x86 = game_root.join("gmod.exe");
+        let steam_x86 = game_root.join(request.branch.steam_32bit_executable());
         let client = loop {
             if let Some(client) = game_profile::find_client(&request.executable, expected_pid)
                 .map_err(|err| format!("Не удалось найти окно Garry’s Mod: {err}"))?
@@ -687,7 +691,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
             if launch_mode == LaunchMode::Steam && steam_x86.is_file()
                 && game_profile::find_client(&steam_x86, None).ok().flatten().is_some()
             {
-                return Err("Steam запустил 32-битный Garry’s Mod. Закройте игру и выберите в Steam вариант «Играть в Garry’s Mod (64-bit)» или включите прямой запуск в Hub.".into());
+                return Err("Steam запустил 32-битный Garry’s Mod. Закройте игру и выберите в Steam 64-битный вариант запуска текущей ветки или включите прямой запуск в Hub.".into());
             }
             let exit = launcher.try_wait().map_err(|err| err.to_string())?;
             if cancel.load(Ordering::Acquire) && launch_mode == LaunchMode::Direct {

@@ -5,13 +5,58 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 pub const PUBLIC_X64_EXE: &str = "gmod_win64.exe";
+pub const BETA_X64_EXE: &str = "bin/win64/gmod.exe";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameBranch {
+    Public,
+    X86_64,
+}
+
+impl GameBranch {
+    fn from_manifest(key: &str) -> Option<Self> {
+        match key {
+            "public" => Some(Self::Public),
+            "x86-64" => Some(Self::X86_64),
+            _ => None,
+        }
+    }
+
+    fn executable(self) -> &'static str {
+        match self {
+            Self::Public => PUBLIC_X64_EXE,
+            Self::X86_64 => BETA_X64_EXE,
+        }
+    }
+
+    fn engine_libraries(self) -> [&'static str; 2] {
+        match self {
+            Self::Public => ["garrysmod/bin/win64/client.dll", "garrysmod/bin/win64/lua_shared.dll"],
+            Self::X86_64 => ["bin/win64/client.dll", "bin/win64/lua_shared.dll"],
+        }
+    }
+
+    pub fn game_arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::Public => &[],
+            Self::X86_64 => &["-game", "garrysmod"],
+        }
+    }
+
+    pub fn steam_32bit_executable(self) -> &'static str {
+        match self {
+            Self::Public => "gmod.exe",
+            Self::X86_64 => "bin/gmod.exe",
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct LaunchRequest {
     pub steam_root: PathBuf,
     pub game_root: PathBuf,
     pub executable: PathBuf,
-    pub branch: String,
+    pub branch: GameBranch,
     pub build_id: String,
 }
 
@@ -67,7 +112,7 @@ pub fn is_steam_directory(root: &Path) -> bool {
 }
 pub fn is_game_directory(root: &Path) -> bool {
     root.join("garrysmod").is_dir()
-        && [PUBLIC_X64_EXE, "gmod.exe", "hl2.exe"]
+        && [PUBLIC_X64_EXE, BETA_X64_EXE, "gmod.exe", "hl2.exe"]
             .iter()
             .any(|name| root.join(name).is_file())
 }
@@ -157,30 +202,29 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
             .filter(|key| !key.is_empty())
             .unwrap_or("public")
     };
-    if branch("UserConfig") != "public" {
-        return Err("STEAM_PUBLIC_REQUIRED: откройте свойства Garry’s Mod в Steam, отключите бета-версии и дождитесь обновления.".into());
-    }
+    let selected = branch("UserConfig");
+    let layout = GameBranch::from_manifest(selected)
+        .ok_or("STEAM_BRANCH_UNSUPPORTED: в свойствах Garry’s Mod в Steam выберите стандартную общедоступную версию или x86-64 и дождитесь окончания загрузки.")?;
     let build_id = text(app, "buildid")?;
     let installed = number(app, "buildid")?;
     let target = number(app, "TargetBuildID")?;
     let flags = number(app, "StateFlags")?;
     // Steam может оставить TargetBuildID после загрузки. Счётчики загрузок
     // Workshop также могут оставаться ненулевыми при полностью готовой игре.
-    if branch("MountedConfig") != "public"
+    if branch("MountedConfig") != selected
         || !matches!(flags, 4 | 68)
         || number(app, "StagingSize")? != 0
         || (target != 0 && target != installed)
     {
         return Err("STEAM_UPDATE_PENDING: дождитесь окончания обновления Garry’s Mod в разделе «Загрузки» Steam.".into());
     }
+    let executable = layout.executable();
     for relative in [
-        PUBLIC_X64_EXE,
+        executable,
         "bin/win64/engine.dll",
         "bin/win64/launcher.dll",
         "bin/win64/steam_api64.dll",
-        "garrysmod/bin/win64/client.dll",
-        "garrysmod/bin/win64/lua_shared.dll",
-    ] {
+    ].into_iter().chain(layout.engine_libraries()) {
         check_amd64(&game.join(relative))
             .map_err(|error| format!("STEAM_X64_INSTALL_INVALID: {error}"))?;
     }
@@ -192,10 +236,31 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
     Ok(LaunchRequest {
         steam_root: steam.into(),
         game_root: game.into(),
-        executable: game.join(PUBLIC_X64_EXE),
-        branch: "public".into(),
+        executable: game.join(executable),
+        branch: layout,
         build_id: build_id.into(),
     })
+}
+
+/// Возвращает каталог игры для двух штатных путей Windows x64.
+pub fn x64_game_root(executable: &Path) -> Option<&Path> {
+    if !executable.is_absolute() {
+        return None;
+    }
+    let named = |path: &Path, name: &str| {
+        path.file_name()
+            .and_then(|component| component.to_str())
+            .is_some_and(|component| component.eq_ignore_ascii_case(name))
+    };
+    let parent = executable.parent()?;
+    if named(executable, PUBLIC_X64_EXE) {
+        return Some(parent);
+    }
+    let bin = parent.parent()?;
+    if named(executable, "gmod.exe") && named(parent, "win64") && named(bin, "bin") {
+        return bin.parent();
+    }
+    None
 }
 
 pub fn check_amd64(path: &Path) -> Result<(), String> {
@@ -487,9 +552,9 @@ mod tests {
     }
 
     #[test]
-    fn launch_requires_public_complete_update_and_real_amd64() {
-        let root =
-            std::env::temp_dir().join(format!("panopticon-steam-fixture-{}", std::process::id()));
+    fn launch_uses_the_ready_amd64_layout_of_the_selected_steam_branch() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
         let game = root.join("steamapps/common/GarrysMod");
         assert!(inspect_launch(&root.join("no-steam"), &game)
             .unwrap_err()
@@ -497,7 +562,6 @@ mod tests {
         std::fs::create_dir_all(game.join("garrysmod/bin/win64")).unwrap();
         std::fs::create_dir_all(game.join("bin/win64")).unwrap();
         std::fs::write(root.join("steam.exe"), []).unwrap();
-        std::fs::write(game.join("gmod.exe"), []).unwrap();
         std::fs::write(game.join("garrysmod/gameinfo.txt"), "GameInfo {}").unwrap();
         let mut bytes = vec![0u8; 512];
         bytes[..2].copy_from_slice(b"MZ");
@@ -512,9 +576,12 @@ mod tests {
         bytes[220..224].copy_from_slice(&256u32.to_le_bytes());
         for path in [
             PUBLIC_X64_EXE,
+            BETA_X64_EXE,
             "bin/win64/engine.dll",
             "bin/win64/launcher.dll",
             "bin/win64/steam_api64.dll",
+            "bin/win64/client.dll",
+            "bin/win64/lua_shared.dll",
             "garrysmod/bin/win64/client.dll",
             "garrysmod/bin/win64/lua_shared.dll",
         ] {
@@ -530,16 +597,18 @@ mod tests {
             )
             .unwrap()
         };
-        for branch in ["x86-64", "dev", "prerelease"] {
+        for branch in ["dev", "prerelease"] {
             write(branch, branch, 4, "");
             assert!(inspect_launch(&root, &game)
                 .unwrap_err()
-                .starts_with("STEAM_PUBLIC_REQUIRED:"));
+                .starts_with("STEAM_BRANCH_UNSUPPORTED:"));
         }
         write("public", "x86-64", 4, "");
         assert!(inspect_launch(&root, &game)
             .unwrap_err()
             .starts_with("STEAM_UPDATE_PENDING:"));
+        write("x86-64", "", 4, "");
+        assert!(inspect_launch(root, &game).unwrap_err().starts_with("STEAM_UPDATE_PENDING:"));
         for (flags, extra) in [(6, ""), (4, r#""TargetBuildID" "456""#), (4, r#""StagingSize" "50""#)] {
             write("public", "public", flags, extra);
             assert!(inspect_launch(&root, &game)
@@ -551,22 +620,36 @@ mod tests {
             "BytesToDownload" "3169280032" "BytesDownloaded" "494153392"
             "BytesToStage" "7118141218" "BytesStaged" "1102037802"
         "#;
-        for (branch, mounted, flags, extra) in [
-            ("", "", 4, ""),
-            ("public", "public", 4, r#""TargetBuildID" "123""#),
-            ("public", "", 68, suspended_workshop),
+        for (branch, mounted, flags, extra, layout, exe) in [
+            ("", "", 4, "", GameBranch::Public, PUBLIC_X64_EXE),
+            ("public", "public", 4, r#""TargetBuildID" "123""#, GameBranch::Public, PUBLIC_X64_EXE),
+            ("public", "", 68, suspended_workshop, GameBranch::Public, PUBLIC_X64_EXE),
+            ("x86-64", "x86-64", 4, r#""TargetBuildID" "123""#, GameBranch::X86_64, BETA_X64_EXE),
+            ("x86-64", "x86-64", 68, suspended_workshop, GameBranch::X86_64, BETA_X64_EXE),
         ] {
             write(branch, mounted, flags, extra);
             let request = inspect_launch(&root, &game).unwrap();
-            assert_eq!(request.branch, "public");
+            assert_eq!(request.branch, layout);
             assert_eq!(request.build_id, "123");
-            assert_eq!(request.executable, game.join(PUBLIC_X64_EXE));
+            assert_eq!(request.executable, game.join(exe));
         }
+        // Полная x86-64 не зависит от остатков public, и наоборот.
+        std::fs::remove_file(game.join(PUBLIC_X64_EXE)).unwrap();
+        std::fs::remove_file(game.join("garrysmod/bin/win64/client.dll")).unwrap();
+        assert_eq!(inspect_launch(root, &game).unwrap().branch, GameBranch::X86_64);
+        std::fs::write(game.join("garrysmod/bin/win64/client.dll"), &bytes).unwrap();
+        std::fs::remove_file(game.join("bin/win64/client.dll")).unwrap();
+        assert!(inspect_launch(root, &game).unwrap_err().starts_with("STEAM_X64_INSTALL_INVALID:"));
+        write("public", "", 4, "");
+        assert!(inspect_launch(root, &game).unwrap_err().starts_with("STEAM_X64_INSTALL_INVALID:"));
+        std::fs::write(game.join(PUBLIC_X64_EXE), &bytes).unwrap();
+        assert_eq!(inspect_launch(root, &game).unwrap().branch, GameBranch::Public);
         bytes[68..70].copy_from_slice(&0x14cu16.to_le_bytes());
         std::fs::write(game.join(PUBLIC_X64_EXE), &bytes).unwrap();
         assert!(inspect_launch(&root, &game)
             .unwrap_err()
             .starts_with("STEAM_X64_INSTALL_INVALID:"));
-        std::fs::remove_dir_all(root).unwrap();
+        assert!(GameBranch::Public.game_arguments().is_empty());
+        assert_eq!(GameBranch::X86_64.game_arguments(), ["-game", "garrysmod"]);
     }
 }
