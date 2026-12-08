@@ -302,6 +302,10 @@ fn prepare_installation(
         Ok(req) => return Ok(req),
         Err(e) => e,
     };
+    if issue.starts_with("STEAM_BRANCH_UNSUPPORTED:") {
+        let _ = shell::open(OsStr::new("steam://gameproperties/4000/betas"));
+        return Err(issue);
+    }
     if !issue.starts_with("STEAM_UPDATE_PENDING:") || !game_profile::steam_running(steam)? {
         return Err(issue);
     }
@@ -315,6 +319,10 @@ fn prepare_installation(
                 if std::time::Instant::now() >= deadline || !game_profile::steam_running(steam)? {
                     return Err(e);
                 }
+            }
+            Err(e) if e.starts_with("STEAM_BRANCH_UNSUPPORTED:") => {
+                let _ = shell::open(OsStr::new("steam://gameproperties/4000/betas"));
+                return Err(e);
             }
             Err(e) => return Err(e),
         }

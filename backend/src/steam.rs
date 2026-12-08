@@ -211,11 +211,16 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
     let flags = number(app, "StateFlags")?;
     // Steam может оставить TargetBuildID после загрузки. Счётчики загрузок
     // Workshop также могут оставаться ненулевыми при полностью готовой игре.
-    if branch("MountedConfig") != selected
-        || !matches!(flags, 4 | 68)
+    let updating = !matches!(flags, 4 | 68)
         || number(app, "StagingSize")? != 0
-        || (target != 0 && target != installed)
-    {
+        || (target != 0 && target != installed);
+    if branch("MountedConfig") != selected {
+        if !updating {
+            return Err("STEAM_BRANCH_UNSUPPORTED: Steam не применил выбранную ветку Garry’s Mod. Откройте свойства игры, вкладку «Бета-версии», и выберите ветку заново.".into());
+        }
+        return Err("STEAM_UPDATE_PENDING: дождитесь окончания обновления Garry’s Mod в разделе «Загрузки» Steam.".into());
+    }
+    if updating {
         return Err("STEAM_UPDATE_PENDING: дождитесь окончания обновления Garry’s Mod в разделе «Загрузки» Steam.".into());
     }
     let executable = layout.executable();
@@ -606,8 +611,14 @@ mod tests {
         write("public", "x86-64", 4, "");
         assert!(inspect_launch(&root, &game)
             .unwrap_err()
+            .starts_with("STEAM_BRANCH_UNSUPPORTED:"));
+        write("public", "x86-64", 8, "");
+        assert!(inspect_launch(&root, &game)
+            .unwrap_err()
             .starts_with("STEAM_UPDATE_PENDING:"));
         write("x86-64", "", 4, "");
+        assert!(inspect_launch(root, &game).unwrap_err().starts_with("STEAM_BRANCH_UNSUPPORTED:"));
+        write("x86-64", "", 4, r#""StagingSize" "50""#);
         assert!(inspect_launch(root, &game).unwrap_err().starts_with("STEAM_UPDATE_PENDING:"));
         for (flags, extra) in [(6, ""), (4, r#""TargetBuildID" "456""#), (4, r#""StagingSize" "50""#)] {
             write("public", "public", flags, extra);
