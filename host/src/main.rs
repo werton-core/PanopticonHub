@@ -115,6 +115,7 @@ enum Work {
     GameFinished(Result<(), String>),
     UpdateGameClosed(u64, bool, Result<Vec<game_profile::GameProcess>, String>),
     UpdateChecked(u64, Result<Option<updates::Update>, String>),
+    UpdateDownloadProgress(u64, u64),
     UpdateDownloaded(u64, updates::Installation, Result<updates::VerifiedSetup, String>),
 }
 
@@ -524,6 +525,14 @@ fn actor(
                 send_ui(&proxy, Ui::Push(answer(id, result)));
                 continue;
             }
+            Work::UpdateDownloadProgress(received, total) => {
+                send_ui(&proxy, Ui::Push(json!({
+                    "kind": "event",
+                    "channel": "updateDownloadProgress",
+                    "args": [{"received": received, "total": total}],
+                })));
+                continue;
+            }
             Work::UpdateDownloaded(id, installation, result) => {
                 downloading_update = false;
                 let result = result.and_then(|setup| {
@@ -599,7 +608,9 @@ fn actor(
                             downloading_update = true;
                             let reply = tx.clone();
                             thread::spawn(move || {
-                                let result = updates::download(&update);
+                                let result = updates::download(&update, |received, total| {
+                                    let _ = reply.send(Work::UpdateDownloadProgress(received, total));
+                                });
                                 let _ = reply.send(Work::UpdateDownloaded(id, installation, result));
                             });
                             continue;

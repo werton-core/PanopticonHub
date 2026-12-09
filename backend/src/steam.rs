@@ -211,17 +211,20 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
     let flags = number(app, "StateFlags")?;
     // Steam может оставить TargetBuildID после загрузки. Счётчики загрузок
     // Workshop также могут оставаться ненулевыми при полностью готовой игре.
-    let updating = !matches!(flags, 4 | 68)
+    let needs_update = !matches!(flags, 4 | 68)
         || number(app, "StagingSize")? != 0
         || (target != 0 && target != installed);
-    if branch("MountedConfig") != selected {
-        if !updating {
-            return Err("STEAM_BRANCH_UNSUPPORTED: Steam не применил выбранную ветку Garry’s Mod. Откройте свойства игры, вкладку «Бета-версии», и выберите ветку заново.".into());
+    if needs_update {
+        const UPDATE_QUEUED: u64 = 0x8;
+        const UPDATE_RUNNING: u64 = 0x100;
+        const UPDATE_PAUSED: u64 = 0x200;
+        if flags & UPDATE_PAUSED == 0 && flags & (UPDATE_QUEUED | UPDATE_RUNNING) != 0 {
+            return Err("STEAM_UPDATE_PENDING: дождитесь окончания обновления Garry’s Mod в разделе «Загрузки» Steam.".into());
         }
-        return Err("STEAM_UPDATE_PENDING: дождитесь окончания обновления Garry’s Mod в разделе «Загрузки» Steam.".into());
+        return Err("STEAM_UPDATE_REQUIRED: запустите или возобновите обновление Garry’s Mod в разделе «Загрузки» Steam.".into());
     }
-    if updating {
-        return Err("STEAM_UPDATE_PENDING: дождитесь окончания обновления Garry’s Mod в разделе «Загрузки» Steam.".into());
+    if branch("MountedConfig") != selected {
+        return Err("STEAM_BRANCH_UNSUPPORTED: Steam не применил выбранную ветку Garry’s Mod. Откройте свойства игры, вкладку «Бета-версии», и выберите ветку заново.".into());
     }
     let executable = layout.executable();
     for relative in [
@@ -618,13 +621,20 @@ mod tests {
             .starts_with("STEAM_UPDATE_PENDING:"));
         write("x86-64", "", 4, "");
         assert!(inspect_launch(root, &game).unwrap_err().starts_with("STEAM_BRANCH_UNSUPPORTED:"));
-        write("x86-64", "", 4, r#""StagingSize" "50""#);
+        write("x86-64", "", 0x50e, r#""StagingSize" "50""#);
         assert!(inspect_launch(root, &game).unwrap_err().starts_with("STEAM_UPDATE_PENDING:"));
-        for (flags, extra) in [(6, ""), (4, r#""TargetBuildID" "456""#), (4, r#""StagingSize" "50""#)] {
-            write("public", "public", flags, extra);
-            assert!(inspect_launch(&root, &game)
+        for (mounted, flags, extra) in [
+            ("public", 0x6, ""),
+            ("x86-64", 0x6, ""),
+            ("public", 0x204, ""),
+            ("public", 0x20c, r#""StagingSize" "50""#),
+            ("public", 4, r#""TargetBuildID" "456""#),
+            ("x86-64", 4, r#""StagingSize" "50""#),
+        ] {
+            write("public", mounted, flags, extra);
+            assert!(inspect_launch(root, &game)
                 .unwrap_err()
-                .starts_with("STEAM_UPDATE_PENDING:"));
+                .starts_with("STEAM_UPDATE_REQUIRED:"), "{mounted}: {flags:#x} {extra}");
         }
         let suspended_workshop = r#"
             "TargetBuildID" "0" "StagingSize" "0" "UpdateResult" "4"

@@ -45,6 +45,68 @@
     color: #ff9ca0;
 }
 
+.pt-update-progress {
+    display: grid;
+    gap: 7px;
+}
+
+.pt-update-settings .pt-update-progress {
+    margin-bottom: 12px;
+}
+
+.pt-update-progress__bar {
+    display: block;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--st-gd);
+    color: var(--st-gold);
+}
+
+.pt-update-progress__bar::-webkit-progress-bar {
+    background: var(--st-gd);
+}
+
+.pt-update-progress__bar::-webkit-progress-value {
+    border-radius: inherit;
+    background: var(--st-gold);
+}
+
+.pt-update-progress__details {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--st-m);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.pt-update-progress__details strong {
+    color: var(--st-gold2);
+}
+
+.pt-update-floating {
+    position: fixed;
+    z-index: 20000;
+    right: 16px;
+    bottom: 16px;
+    box-sizing: border-box;
+    width: min(320px, calc(100% - 32px));
+    pointer-events: none;
+}
+
+.pt-update-floating[hidden],
+.pt-update-floating [hidden] {
+    display: none;
+}
+
+.pt-update-floating .pt-update-status {
+    margin: 0 0 10px;
+}
+
 .pt-update-notes {
     margin: 0 0 10px;
     overflow-wrap: anywhere;

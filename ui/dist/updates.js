@@ -17,7 +17,9 @@
             loadError: 'Не удалось загрузить режим обновлений.',
             saveError: 'Не удалось сохранить режим обновлений.',
             install: 'Установить обновление',
-            installing: 'Скачиваем и проверяем обновление…',
+            installing: 'Скачиваем обновление…',
+            verifying: 'Проверяем скачанный файл…',
+            megabytes: 'МБ',
             started: 'Установщик запущен.',
             installError: 'Не удалось установить обновление. Повторите попытку.',
             gameRunning: 'Закройте Garry’s Mod, чтобы установить обновление.',
@@ -55,7 +57,9 @@
             loadError: 'Could not load the update mode.',
             saveError: 'Could not save the update mode.',
             install: 'Install update',
-            installing: 'Downloading and verifying the update…',
+            installing: 'Downloading the update…',
+            verifying: 'Verifying the downloaded file…',
+            megabytes: 'MB',
             started: 'The installer has started.',
             installError: 'Could not install the update. Try again.',
             gameRunning: 'Close Garry’s Mod to install the update.',
@@ -93,7 +97,9 @@
             loadError: 'Impossible de charger le mode de mise à jour.',
             saveError: 'Impossible d’enregistrer le mode de mise à jour.',
             install: 'Installer la mise à jour',
-            installing: 'Téléchargement et vérification de la mise à jour…',
+            installing: 'Téléchargement de la mise à jour…',
+            verifying: 'Vérification du fichier téléchargé…',
+            megabytes: 'Mo',
             started: 'Le programme d’installation a démarré.',
             installError: 'Impossible d’installer la mise à jour. Réessayez.',
             gameRunning: 'Fermez Garry’s Mod pour installer la mise à jour.',
@@ -131,7 +137,7 @@
         ['UPDATE_UNMANAGED', 'unmanaged'],
         ['UPDATE_NOT_AVAILABLE', 'unavailable'],
     ]);
-    let mode, modeError, version, release, settings, prompt;
+    let mode, modeError, version, release, settings, prompt, floating, progress;
     let phase, savingMode = false, startupReady = false, startupChecked = false;
     let backgroundOffer = false, offerAfterCheck = false;
     let visible = false, running, launching = false;
@@ -169,11 +175,48 @@
         node.classList.toggle('is-error', errors.includes(key));
     }
 
+    function buildProgress() {
+        const box = element('div', 'pt-update-progress');
+        box.hidden = true;
+        const bar = element('progress', 'pt-update-progress__bar');
+        bar.max = 100;
+        const details = element('div', 'pt-update-progress__details');
+        const size = element('span');
+        const percent = element('strong');
+        details.append(size, percent);
+        box.append(bar, details);
+        return {box, bar, details, size, percent};
+    }
+
+    function renderProgress(view, labels, lang) {
+        view.box.hidden = phase !== 'installing';
+        if (view.box.hidden) return;
+        view.bar.setAttribute('aria-label', labels.installing);
+        view.details.hidden = !progress;
+        if (!progress) {
+            view.bar.removeAttribute('value');
+            view.bar.removeAttribute('aria-valuetext');
+            return;
+        }
+        const {received, total} = progress;
+        const percent = Math.floor(received / total * 100);
+        const text = new Intl.NumberFormat(lang, {style: 'percent'}).format(percent / 100);
+        const size = new Intl.NumberFormat(lang, {maximumFractionDigits: 1});
+        setText(view.size, size.format(received / 1e6) + ' / ' + size.format(total / 1e6) + ' ' + labels.megabytes);
+        setText(view.percent, text);
+        view.bar.value = percent;
+        view.bar.setAttribute('aria-valuetext', text);
+    }
+
     function render() {
         const lang = document.documentElement.lang.toLowerCase().split('-')[0];
         const labels = copy[lang] || copy.en;
+        const locale = copy[lang] ? lang : 'en';
         const releaseTitle = release ? labels.available + ' · ' + release.version : '';
-        const statusKey = phase === 'available' ? (launching ? 'gameLaunching' : running ? 'gameRunning' : undefined) : phase;
+        const installing = phase === 'installing';
+        let statusKey = phase;
+        if (phase === 'available') statusKey = launching ? 'gameLaunching' : running ? 'gameRunning' : undefined;
+        if (installing && progress && progress.received === progress.total) statusKey = 'verifying';
         if (settings) {
             setText(settings.title, labels.title);
             setText(settings.label, labels.mode);
@@ -187,17 +230,18 @@
             settings.check.disabled = busy();
             setText(settings.releaseTitle, releaseTitle);
             setText(settings.notes, release?.body || '');
-            settings.notes.hidden = !release?.body;
+            settings.notes.hidden = installing || !release?.body;
             setText(settings.install, labels.install);
             settings.install.hidden = !release;
             settings.install.disabled = !canInstall();
             showStatus(settings.modeStatus, labels[modeError], modeError);
             showStatus(settings.status, labels[statusKey], statusKey);
+            renderProgress(settings.progress, labels, locale);
         }
         if (prompt) {
             setText(prompt.title, releaseTitle || labels.title);
             setText(prompt.notes, release?.body || '');
-            prompt.notes.hidden = !release?.body;
+            prompt.notes.hidden = installing || !release?.body;
             setText(prompt.label, labels.dontAsk);
             const retry = prompt.manual && (phase === 'checkError' || phase === 'unavailable');
             setText(prompt.later, prompt.manual ? labels.dismiss : labels.later);
@@ -206,8 +250,17 @@
             prompt.later.disabled = savingMode || (prompt.manual ? phase === 'installing' || phase === 'started' : busy());
             prompt.install.hidden = prompt.manual && !release && !retry;
             prompt.install.disabled = !retry && !canInstall();
-            const promptStatus = modeError || statusKey;
+            const promptStatus = installing ? statusKey : modeError || statusKey;
             showStatus(prompt.status, labels[promptStatus], promptStatus);
+            renderProgress(prompt.progress, labels, locale);
+        }
+        if (floating) {
+            floating.box.hidden = !installing || Boolean(prompt || settings);
+            if (!floating.box.hidden) {
+                setText(floating.title, labels.title + (release ? ' · ' + release.version : ''));
+                showStatus(floating.status, labels[statusKey], statusKey);
+                renderProgress(floating.progress, labels, locale);
+            }
         }
     }
 
@@ -258,6 +311,7 @@
         if (!canInstall()) return;
         const beforeInstall = gameRevision;
         backgroundOffer = false;
+        progress = undefined;
         phase = 'installing';
         render();
         try {
@@ -273,6 +327,8 @@
             } else if (phase === 'gameRunning' && !automatic && !launching) {
                 showClosePrompt();
             }
+        } finally {
+            progress = undefined;
         }
         render();
         tryBackground();
@@ -305,10 +361,11 @@
         releaseTitle.setAttribute('aria-live', 'polite');
         const notes = element('p', 'pt-update-notes');
         const installButton = button('a-btn pt-update-button', () => install());
-        body.append(row, modeStatus, actionRow, releaseTitle, notes, status, installButton);
+        const progress = buildProgress();
+        body.append(row, modeStatus, actionRow, releaseTitle, notes, status, progress.box, installButton);
         section.append(title, body);
         viewport.append(section);
-        return {viewport, section, title, label, modeControl, version, check: checkButton, releaseTitle, notes, status, modeStatus, install: installButton};
+        return {viewport, section, title, label, modeControl, version, check: checkButton, releaseTitle, notes, status, modeStatus, progress, install: installButton};
     }
 
     function showPrompt(manual = false) {
@@ -330,8 +387,10 @@
         choice.append(checkbox, label);
         const status = element('p', 'pt-update-status');
         status.setAttribute('role', 'status');
-        if (manual) body.append(notes, status);
-        else body.append(notes, choice, status);
+        const progress = buildProgress();
+        body.append(notes);
+        if (!manual) body.append(choice);
+        body.append(status, progress.box);
 
         async function choose(accept) {
             if (savingMode || (accept ? busy() : prompt.later.disabled)) return;
@@ -356,7 +415,7 @@
             dialog.remove();
             render();
         }, {once: true});
-        prompt = {manual, title, notes, label, checkbox, status, later, install: installButton};
+        prompt = {manual, title, notes, label, checkbox, status, progress, later, install: installButton};
         render();
         document.body.append(dialog);
         dialog.showModal();
@@ -487,8 +546,10 @@
     function syncDom() {
         const viewport = document.querySelector('.modal.m-settings > .modal-body');
         if (!viewport || !window.PTHubMountDropdown) {
+            const closed = Boolean(settings);
             settings?.modeControl.dispose();
             settings = undefined;
+            if (closed) render();
         } else if (settings?.viewport !== viewport || !viewport.contains(settings.section)) {
             settings?.modeControl.dispose();
             settings = buildSettings(viewport);
@@ -514,6 +575,22 @@
     }
 
     function start() {
+        const box = element('div', 'st-toast pt-update-floating');
+        box.hidden = true;
+        const title = element('div', 'st-toast__title');
+        const status = element('p', 'pt-update-status');
+        status.setAttribute('role', 'status');
+        const download = buildProgress();
+        box.append(title, status, download.box);
+        document.body.append(box);
+        floating = {box, title, status, progress: download};
+        native.on('updateDownloadProgress', value => {
+            if (phase !== 'installing' || !Number.isSafeInteger(value?.total) || value.total <= 0
+                || !Number.isSafeInteger(value.received) || value.received < (progress?.received ?? 0)
+                || value.received > value.total) return;
+            progress = value;
+            render();
+        });
         new MutationObserver(syncDom).observe(document.body, {
             childList: true, subtree: true, attributes: true, attributeFilter: ['open'],
         });

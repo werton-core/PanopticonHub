@@ -16,6 +16,7 @@ const REPO: &str = "werton-core/PanopticonHub";
 const ASSET: &str = "PanopticonHubSetup.exe";
 const MAX_SETUP: u64 = 512 * 1024 * 1024;
 const MAX_METADATA: usize = 256 * 1024;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(125);
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -329,7 +330,7 @@ pub fn check(current: &str) -> Result<Option<Update>, String> {
     }
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut bytes = Vec::new();
-    read_bounded(response, &mut bytes, MAX_METADATA as u64, deadline)?;
+    read_bounded(response, &mut bytes, MAX_METADATA as u64, deadline, |_| {})?;
     let release = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     select_release(release, current)
 }
@@ -339,6 +340,7 @@ fn read_bounded(
     mut output: impl Write,
     limit: u64,
     deadline: Instant,
+    mut on_written: impl FnMut(u64),
 ) -> Result<(u64, String), String> {
     let mut hash = Sha256::new();
     let mut written = 0u64;
@@ -357,6 +359,7 @@ fn read_bounded(
         }
         hash.update(&buffer[..count]);
         output.write_all(&buffer[..count]).map_err(io_error)?;
+        on_written(written);
     }
     Ok((written, format!("{:x}", hash.finalize())))
 }
@@ -366,7 +369,12 @@ pub struct VerifiedSetup {
     path: TempPath,
 }
 
-pub fn download(update: &Update) -> Result<VerifiedSetup, String> {
+pub fn download(
+    update: &Update,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<VerifiedSetup, String> {
+    on_progress(0, update.size);
+    let mut last_report = Instant::now();
     let (mut stream, mut status) = response("github.com", &update.asset_path, false)?;
     if matches!(status, 301 | 302 | 303 | 307 | 308) {
         let location = asset_redirect(&stream)?;
@@ -388,7 +396,19 @@ pub fn download(update: &Update) -> Result<VerifiedSetup, String> {
         .tempfile_in(&directory)
         .map_err(io_error)?;
     let deadline = Instant::now() + Duration::from_secs(15 * 60);
-    let (size, digest) = read_bounded(stream, file.as_file_mut(), update.size, deadline)?;
+    let (size, digest) = read_bounded(
+        stream,
+        file.as_file_mut(),
+        update.size,
+        deadline,
+        |written| {
+            let now = Instant::now();
+            if written == update.size || now.duration_since(last_report) >= PROGRESS_INTERVAL {
+                on_progress(written, update.size);
+                last_report = now;
+            }
+        },
+    )?;
     if size != update.size || digest != update.digest {
         return Err("Размер или SHA-256 установщика не совпадает с опубликованными GitHub.".into());
     }
@@ -400,7 +420,7 @@ pub fn download(update: &Update) -> Result<VerifiedSetup, String> {
         .share_mode(FILE_SHARE_READ)
         .open(&path)
         .map_err(io_error)?;
-    let (size, digest) = read_bounded(&mut file, io::sink(), update.size, deadline)?;
+    let (size, digest) = read_bounded(&mut file, io::sink(), update.size, deadline, |_| {})?;
     if size != update.size || digest != update.digest {
         return Err("SHA-256 проверенного установщика изменился перед запуском.".into());
     }
@@ -549,10 +569,21 @@ mod tests {
         }
         let deadline = Instant::now() + Duration::from_secs(1);
         let mut output = Vec::new();
-        assert!(read_bounded(&b"oversized"[..], &mut output, 4, deadline).is_err());
-        let (length, digest) = read_bounded(&b"abc"[..], &mut output, 3, deadline).unwrap();
+        let mut written = Vec::new();
+        assert!(
+            read_bounded(&b"oversized"[..], &mut output, 4, deadline, |bytes| {
+                written.push(bytes)
+            })
+            .is_err()
+        );
+        assert!(written.is_empty());
+        let (length, digest) = read_bounded(&b"abc"[..], &mut output, 3, deadline, |bytes| {
+            written.push(bytes)
+        })
+        .unwrap();
         assert_eq!(length, 3);
         assert_eq!(digest, format!("{:x}", Sha256::digest(b"abc")));
+        assert_eq!(written, [3]);
     }
 
     #[test]
@@ -561,7 +592,14 @@ mod tests {
         let update = check("0.0.0")
             .unwrap()
             .expect("a stable release with setup");
-        let setup = download(&update).unwrap();
+        let mut progress = Vec::new();
+        let setup = download(&update, |received, total| progress.push((received, total))).unwrap();
+        assert_eq!(progress.first(), Some(&(0, update.size)));
+        assert_eq!(progress.last(), Some(&(update.size, update.size)));
+        assert!(progress
+            .iter()
+            .all(|&(received, total)| received <= total && total == update.size));
+        assert!(progress.windows(2).all(|pair| pair[0].0 < pair[1].0));
         assert_eq!(fs::metadata(&setup.path).unwrap().len(), update.size);
         let path: &Path = setup.path.as_ref();
         let output = Command::new(path).arg("--check-payload").output().unwrap();
