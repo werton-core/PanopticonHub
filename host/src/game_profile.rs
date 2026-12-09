@@ -8,14 +8,14 @@ use std::{
     process::ExitStatus,
 };
 use windows_sys::Win32::{
-    Foundation::{BOOL, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{BOOL, HWND, LPARAM, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::{
         GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
         WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         PROCESS_TERMINATE,
     },
     UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindow, GetWindowThreadProcessId, IsWindowVisible,
+        EnumWindows, GetClassNameW, GetClientRect, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
         PostMessageW, GW_OWNER, WM_CLOSE,
     },
 };
@@ -264,10 +264,17 @@ impl Client {
 }
 
 pub fn find_client(executable: &Path, expected_pid: Option<u32>) -> io::Result<Option<Client>> {
+    find_client_window(executable, expected_pid).map(|result| result.map(|(client, _)| client))
+}
+
+fn find_client_window(
+    executable: &Path,
+    expected_pid: Option<u32>,
+) -> io::Result<Option<(Client, HWND)>> {
     struct Search<'a> {
         executable: &'a str,
         expected_pid: Option<u32>,
-        client: Option<Client>,
+        client: Option<(Client, HWND)>,
     }
 
     unsafe extern "system" fn find_window(window: HWND, context: LPARAM) -> BOOL {
@@ -295,7 +302,7 @@ pub fn find_client(executable: &Path, expected_pid: Option<u32>) -> io::Result<O
         }
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
         if process_image(&handle).is_ok_and(|image| normalize_windows_path(&image) == search.executable) {
-            search.client = Some(Client { pid, handle });
+            search.client = Some((Client { pid, handle }, window));
             return 0;
         }
         1
@@ -305,6 +312,31 @@ pub fn find_client(executable: &Path, expected_pid: Option<u32>) -> io::Result<O
     let mut search = Search { executable: &executable, expected_pid, client: None };
     unsafe { EnumWindows(Some(find_window), (&mut search as *mut Search<'_>) as LPARAM) };
     Ok(search.client)
+}
+
+pub fn client_viewport(game_root: &Path, pid: u32) -> Option<(u32, u32)> {
+    for relative in [
+        hub_backend::steam::PUBLIC_X64_EXE,
+        hub_backend::steam::BETA_X64_EXE,
+        "gmod.exe",
+        "bin/gmod.exe",
+    ] {
+        let Some((_client, window)) = find_client_window(&game_root.join(relative), Some(pid))
+            .ok()
+            .flatten()
+        else {
+            continue;
+        };
+        let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if unsafe { IsIconic(window) != 0 || GetClientRect(window, &mut area) == 0 } {
+            return None;
+        }
+        return Some((
+            (area.right - area.left).try_into().ok()?,
+            (area.bottom - area.top).try_into().ok()?,
+        ));
+    }
+    None
 }
 
 fn normalize_windows_path(path: &str) -> String {

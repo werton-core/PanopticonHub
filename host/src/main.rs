@@ -620,6 +620,15 @@ fn actor(
             }
             "designLoad" if args.as_array().is_some_and(Vec::is_empty) =>
                 design::load().map(|profile| Some(json!(profile))),
+            "designGameViewport" if args.as_array().is_some_and(Vec::is_empty) => {
+                let viewport = backend.installed_game_path().ok().flatten().and_then(|root| {
+                    let pid = backend.invoke("getGmodPid", &json!([]))
+                        .ok().flatten().and_then(|value| value.as_u64())
+                        .and_then(|pid| u32::try_from(pid).ok());
+                    game::viewport(&root, pid)
+                });
+                Ok(Some(json!(viewport)))
+            }
             "designDraft" if args.as_array().is_some_and(|args| args.len() == 1) => {
                 serde_json::from_value::<Vec<String>>(args[0].clone())
                     .map_err(|_| "Некорректные файлы черновика оформления.".into())

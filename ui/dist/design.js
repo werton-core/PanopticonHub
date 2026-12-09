@@ -29,6 +29,8 @@
             tip: 'Подсказка', status: 'Статус загрузки', progress: 'Полоса загрузки',
             add: 'Добавить файл…', remove: 'Удалить', noDecor: 'Добавьте картинку, GIF или видео поверх фона.',
             decoration: 'Декор', import: 'Импорт…', export: 'Экспорт…', reset: 'Сбросить', cancel: 'Отмена', apply: 'Применить',
+            applyTitle: 'Применить оформление?', applyBody: 'Оформление Hub изменится сразу. В Garry’s Mod изменения появятся при следующем запуске из хаба.',
+            saving: 'Сохраняем оформление…',
             imported: 'Профиль загружен. Нажмите «Применить», чтобы сохранить.', exported: 'Профиль экспортирован.',
             resetDraft: 'Восстановлен стандартный вид. Нажмите «Применить», чтобы сохранить.',
             wait: 'Загрузка настроек…', loadError: 'Не удалось загрузить оформление. Откройте редактор снова.',
@@ -65,6 +67,8 @@
             tip: 'Tip', status: 'Loading status', progress: 'Loading bar',
             add: 'Add file…', remove: 'Remove', noDecor: 'Add an image, GIF or video over the background.',
             decoration: 'Decoration', import: 'Import…', export: 'Export…', reset: 'Reset', cancel: 'Cancel', apply: 'Apply',
+            applyTitle: 'Apply appearance changes?', applyBody: 'Changes appear in the Hub immediately and in Garry’s Mod the next time you launch it from the Hub.',
+            saving: 'Saving appearance…',
             imported: 'Profile loaded. Select Apply to save it.', exported: 'Profile exported.',
             resetDraft: 'Defaults restored. Select Apply to save them.',
             wait: 'Loading appearance…', loadError: 'Could not load the appearance. Reopen the editor to try again.',
@@ -101,6 +105,8 @@
             tip: 'Astuce', status: 'État du chargement', progress: 'Barre de chargement',
             add: 'Ajouter un fichier…', remove: 'Supprimer', noDecor: 'Ajoutez une image, un GIF ou une vidéo sur l’arrière-plan.',
             decoration: 'Décoration', import: 'Importer…', export: 'Exporter…', reset: 'Réinitialiser', cancel: 'Annuler', apply: 'Appliquer',
+            applyTitle: 'Appliquer les changements d’apparence ?', applyBody: 'Le hub est mis à jour immédiatement. Les changements dans Garry’s Mod seront visibles au prochain lancement depuis le hub.',
+            saving: 'Enregistrement de l’apparence…',
             imported: 'Profil chargé. Choisissez Appliquer pour l’enregistrer.', exported: 'Profil exporté.',
             resetDraft: 'Apparence par défaut rétablie. Choisissez Appliquer pour l’enregistrer.',
             wait: 'Chargement de l’apparence…', loadError: 'Impossible de charger l’apparence. Rouvrez l’éditeur pour réessayer.',
@@ -149,6 +155,7 @@
         menu: ['logo', 'server', 'reconnect', 'language', 'settings', 'support', 'quit'],
         loading: ['logo', 'tip', 'status', 'progress'],
     };
+    const defaultGameViewport = {width: 1920, height: 1080};
     const assetKey = /^[0-9a-f]{64}\.(?:png|jpe?g|webp|gif|webm|mp4|ico)$/;
     const audioKey = /^[0-9a-f]{64}\.(?:mp3|ogg|wav)$/;
     const soundScreens = {hub: 'hubMusic', menu: 'gameMenuMusic', loading: 'gameLoadingMusic'};
@@ -189,6 +196,9 @@
     let updatePositionInputs;
     let previewGeometry;
     let gameGeometry;
+    let gameViewport;
+    let viewportRequest;
+    let viewportWatch;
     let audioPreview;
     let themes;
     let initialStyle;
@@ -664,7 +674,10 @@
             if (editor?.open && !busy) renderEditor();
         }
         if (editor?.open && draft) {
-            if (screen === 'hub') renderPreviewBackdrop();
+            if (screen === 'hub') {
+                setPreviewViewport();
+                renderPreviewBackdrop();
+            }
             placePreview();
         }
     }
@@ -763,6 +776,7 @@
         editor.addEventListener('close', () => {
             if (editor.open) return;
             startedOutside = false;
+            clearInterval(viewportWatch);
             stopAudioPreview();
             hub?.classList.remove('pt-design-editing');
             draft = null;
@@ -789,7 +803,9 @@
         ui.windowBar = el('div', 'pt-design-window-bar');
         ui.windowIcon = el('span', 'pt-design-window-icon');
         ui.windowTitle = el('span');
-        ui.windowBar.append(ui.windowIcon, ui.windowTitle);
+        ui.windowTitle.className = 'pt-design-window-title';
+        ui.windowSize = el('span', 'pt-design-window-size');
+        ui.windowBar.append(ui.windowIcon, ui.windowTitle, ui.windowSize);
         ui.stage = el('div', 'pt-design-stage');
         ui.stockBase = el('div', 'art-base');
         ui.backdrop = el('div', 'pt-design-preview-backdrop');
@@ -832,6 +848,7 @@
         if (!loaded) notice('wait');
         hub.classList.add('pt-design-editing');
         editor.showModal();
+        viewportWatch = setInterval(refreshGameViewport, 1500);
         renderEditor();
         ui.area.scrollTop = 0;
         ui.area.focus({preventScroll: true});
@@ -916,13 +933,62 @@
             syncDraftMedia();
             ui.footer.querySelector('.pt-design-reset')?.focus();
         }, 'pt-design-button pt-design-reset st-btn st-btn--secondary');
-        const apply = button(text('apply'), saveProfile, 'pt-design-button pt-design-apply st-btn st-btn--gold');
+        const apply = button(text('apply'), confirmProfile, 'pt-design-button pt-design-apply st-btn st-btn--gold');
+        apply.setAttribute('aria-haspopup', 'dialog');
         const cancel = button(text('cancel'), () => editor.close());
         for (const node of [importButton, exportButton, resetButton, apply]) node.disabled = busy || !loaded;
         cancel.disabled = busy;
         files.append(importButton, exportButton, resetButton);
         actions.append(cancel, apply);
         ui.footer.replaceChildren(files, actions);
+    }
+
+    function confirmProfile() {
+        if (busy || !loaded || !editor.open || editor.querySelector('.pt-design-confirm[open]')) return;
+        const dialog = el('dialog', 'modal pt-launch-dialog pt-design-confirm no-drag-window');
+        const head = el('header', 'modal-head');
+        const title = el('h2', 'modal-title', text('applyTitle'));
+        title.id = 'pt-design-confirm-title';
+        title.tabIndex = -1;
+        head.append(title);
+        const body = el('div', 'modal-body');
+        const detail = el('p', 'pt-launch-copy', text('applyBody'));
+        detail.id = 'pt-design-confirm-detail';
+        const message = el('p', 'pt-launch-status');
+        message.setAttribute('role', 'status');
+        body.append(detail, message);
+        const actions = el('footer', 'pt-launch-footer');
+        const cancel = button(text('cancel'), () => dialog.close());
+        const confirm = button(text('apply'), async () => {
+            if (busy || !dialog.open) return;
+            cancel.disabled = confirm.disabled = true;
+            actions.setAttribute('aria-busy', 'true');
+            message.textContent = text('saving');
+            message.classList.remove('is-error');
+            title.focus({preventScroll: true});
+            await saveProfile(() => dialog.close());
+            if (!dialog.open) return;
+            message.textContent = text('saveError') + (status?.detail ? ' ' + status.detail : '');
+            message.classList.add('is-error');
+            actions.removeAttribute('aria-busy');
+            cancel.disabled = confirm.disabled = false;
+            confirm.focus({preventScroll: true});
+        }, 'st-btn st-btn--gold');
+        actions.append(cancel, confirm);
+        dialog.append(head, body, actions);
+        dialog.setAttribute('aria-labelledby', title.id);
+        dialog.setAttribute('aria-describedby', detail.id);
+        dialog.addEventListener('cancel', (event) => {
+            event.preventDefault();
+            if (!busy) dialog.close();
+        });
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            if (editor.open) ui.footer.querySelector('.pt-design-apply')?.focus({preventScroll: true});
+        }, {once: true});
+        editor.append(dialog);
+        dialog.showModal();
+        cancel.focus({preventScroll: true});
     }
 
     function renderInspector() {
@@ -1597,6 +1663,32 @@
         applyBackgroundFilter(ui.backdrop, draft, slot);
     }
 
+    function setPreviewViewport() {
+        const game = screen !== 'hub';
+        const viewport = game ? gameViewport || defaultGameViewport : hub.getBoundingClientRect();
+        const aspect = viewport.width && viewport.height ? viewport.width / viewport.height : 1.66;
+        const size = game && gameViewport ? viewport.width + ' × ' + viewport.height : '';
+        ui.frame.style.setProperty('--pt-design-aspect', aspect);
+        ui.stage.classList.toggle('pt-design-game-compact', game && viewport.height <= 650);
+        ui.stage.classList.toggle('pt-design-game-narrow', game && aspect <= 4 / 3);
+        ui.windowSize.textContent = size;
+        ui.windowSize.hidden = !size;
+    }
+
+    function refreshGameViewport() {
+        if (!editor?.open || screen === 'hub' || !windowVisible || viewportRequest) return;
+        viewportRequest = window.electron.invoke('designGameViewport').then(value => {
+            const next = Number.isSafeInteger(value?.width) && value.width > 0
+                && Number.isSafeInteger(value?.height) && value.height > 0 ? value : undefined;
+            if (next?.width === gameViewport?.width && next?.height === gameViewport?.height) return;
+            gameViewport = next;
+            if (!editor.open || screen === 'hub') return;
+            gameGeometry = undefined;
+            setPreviewViewport();
+            placePreview();
+        }).catch(() => {}).finally(() => { viewportRequest = undefined; });
+    }
+
     function gamePreviewPart(id, className, label) {
         const editable = tool === 'layout';
         const node = el(editable ? 'button' : 'div', 'pt-design-game-part ' + className, label);
@@ -1614,6 +1706,8 @@
         const [, logoSlot] = screens[screen];
         updateWindowIdentity();
         if (ui.stage.dataset.screen !== screen) ui.stage.dataset.screen = screen;
+        setPreviewViewport();
+        refreshGameViewport();
         ui.stage.classList.toggle('pt-design-game-default', screen !== 'hub' && !draft.accent);
         ui.stockBase.hidden = ui.stockLighting.hidden = screen !== 'hub';
         renderPreviewBackdrop();
@@ -1705,6 +1799,12 @@
             ui.decorations.replaceChildren();
             return;
         }
+        if (screen !== 'hub') {
+            const unit = ui.stage.getBoundingClientRect().height / 1080 + 'px';
+            if (ui.stage.style.getPropertyValue('--pt-game-unit') !== unit) {
+                ui.stage.style.setProperty('--pt-game-unit', unit);
+            }
+        }
         updateDecor(ui.decorations, draft, screen, true);
         if (screen !== 'hub') {
             placeGamePreview();
@@ -1736,7 +1836,7 @@
     }
 
     function placeGamePreview() {
-        const stage = ui.stage.getBoundingClientRect();
+        const stage = ui.surface.getBoundingClientRect();
         if (!stage.width || !stage.height) return;
         const nodes = [...ui.surface.querySelectorAll('[data-part]')];
         if (!gameGeometry || gameGeometry.width !== stage.width || gameGeometry.height !== stage.height) {
@@ -1805,7 +1905,9 @@
 
     function move(event) {
         if (busy || drag?.id !== event.pointerId) return;
-        const rect = ui.stage.getBoundingClientRect();
+        const layer = tool === 'decor' ? ui.decorations : screen === 'hub' ? ui.stage : ui.surface;
+        const rect = layer.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
         moveTargetTo((event.clientX - drag.x - rect.left) * 100 / rect.width, (event.clientY - drag.y - rect.top) * 100 / rect.height);
     }
 
@@ -1910,12 +2012,16 @@
         }, 'exportError');
     }
 
-    function saveProfile() {
+    function saveProfile(closeConfirmation) {
         return operation(async () => {
-            if (!await checkProfile()) return;
+            if (!await checkProfile()) {
+                closeConfirmation();
+                return;
+            }
             const profile = await window.electron.invoke('designSave', draft);
             if (profile?.version !== 1) throw Error('Invalid design profile');
             saved = profile;
+            closeConfirmation();
             editor.close();
             scheduleLive();
         }, 'saveError');
@@ -1924,6 +2030,7 @@
     function visible() {
         windowVisible = nativeVisible && !document.hidden;
         if (!windowVisible) stopAudioPreview();
+        else refreshGameViewport();
         document.querySelectorAll('.pt-design-actual-background video, .pt-design-actual-decor video, .pt-design video').forEach((node) => {
             if (windowVisible) node.play().catch(() => {});
             else node.pause();

@@ -52,10 +52,24 @@ const LEGACY_LAB_STATE: &str = ".panopticon-renderlab-session.json";
 const LIMIT: u64 = 8 * 1024 * 1024;
 const GAME_START_TIMEOUT: Duration = Duration::from_secs(60);
 
-// Восстановление прерванного сеанса после обновления со старых версий.
 const VIDEO_SETTINGS: *const u16 = w!("SOFTWARE\\Valve\\Source\\garrysmod\\Settings");
 const FILTERING: *const u16 = w!("mat_forceaniso");
 
+fn video_dword(value: *const u16) -> Result<Option<u32>, String> {
+    let mut number = 0u32;
+    let mut size = 4;
+    unsafe {
+        match RegGetValueW(HKEY_CURRENT_USER, VIDEO_SETTINGS, value, RRF_RT_REG_DWORD,
+            std::ptr::null_mut(), (&mut number as *mut u32).cast(), &mut size)
+        {
+            ERROR_SUCCESS => Ok(Some(number)),
+            ERROR_FILE_NOT_FOUND => Ok(None),
+            err => Err(io::Error::from_raw_os_error(err as i32).to_string()),
+        }
+    }
+}
+
+// Восстановление прерванного сеанса после обновления со старых версий.
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct LegacyFiltering {
     before: Option<u32>,
@@ -64,17 +78,7 @@ struct LegacyFiltering {
 
 impl LegacyFiltering {
     fn read() -> Result<Option<u32>, String> {
-        let mut number = 0u32;
-        let mut size = 4;
-        unsafe {
-            match RegGetValueW(HKEY_CURRENT_USER, VIDEO_SETTINGS, FILTERING, RRF_RT_REG_DWORD,
-                std::ptr::null_mut(), (&mut number as *mut u32).cast(), &mut size)
-            {
-                ERROR_SUCCESS => Ok(Some(number)),
-                ERROR_FILE_NOT_FOUND => Ok(None),
-                err => Err(io::Error::from_raw_os_error(err as i32).to_string()),
-            }
-        }
+        video_dword(FILTERING)
     }
 
     fn restore(self) -> Result<(), String> {
@@ -105,6 +109,42 @@ impl LegacyFiltering {
         }
         Err(io::Error::from_raw_os_error(status as i32).to_string())
     }
+}
+
+#[derive(Serialize)]
+pub struct Viewport {
+    width: u32,
+    height: u32,
+}
+
+impl Viewport {
+    fn new((width, height): (u32, u32)) -> Option<Self> {
+        ((640..=16384).contains(&width) && (480..=16384).contains(&height))
+            .then_some(Self { width, height })
+    }
+
+    fn from_video_file(game_root: &Path) -> Option<Self> {
+        let path = ordinary(game_root, "garrysmod/cfg/video.txt").ok()?;
+        let bytes = read(&path, 64 * 1024).ok()??;
+        let config = steam::parse_vdf(std::str::from_utf8(&bytes).ok()?).ok()?;
+        let video = &config["VideoConfig"];
+        Self::new((
+            video["setting.defaultres"].as_str()?.parse().ok()?,
+            video["setting.defaultresheight"].as_str()?.parse().ok()?,
+        ))
+    }
+}
+
+pub fn viewport(game_root: &Path, pid: Option<u32>) -> Option<Viewport> {
+    pid.and_then(|pid| game_profile::client_viewport(game_root, pid))
+        .and_then(Viewport::new)
+        .or_else(|| {
+            Viewport::new((
+                video_dword(w!("ScreenWidth")).ok()??,
+                video_dword(w!("ScreenHeight")).ok()??,
+            ))
+        })
+        .or_else(|| Viewport::from_video_file(game_root))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1084,6 +1124,30 @@ mod tests {
             fs::read(config).unwrap(),
             b"// \xff\r\nvolume \"0.5\"\r\nmat_forceaniso \"4\"\r\n"
         );
+    }
+
+    #[test]
+    fn viewport_fallback_reads_only_a_valid_pair_from_video_settings() {
+        let game = tempfile::tempdir().unwrap();
+        let file = game.path().join("garrysmod/cfg/video.txt");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+
+        assert!(Viewport::from_video_file(game.path()).is_none());
+        fs::write(&file, br#""VideoConfig" {
+            "setting.defaultres" "2560"
+            "setting.defaultresheight" "1600"
+            "setting.fullscreen" "1"
+        }"#).unwrap();
+        assert_eq!(
+            serde_json::to_value(Viewport::from_video_file(game.path())).unwrap(),
+            serde_json::json!({"width": 2560, "height": 1600})
+        );
+
+        fs::write(&file, br#""VideoConfig" {
+            "setting.defaultres" "2560"
+            "setting.defaultresheight" "0"
+        }"#).unwrap();
+        assert!(Viewport::from_video_file(game.path()).is_none());
     }
 }
     #[test]
