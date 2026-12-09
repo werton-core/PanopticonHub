@@ -9,15 +9,33 @@
     var imageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
     var backgroundExtensions = imageExtensions.concat('webm');
     var audioExtensions = ['mp3', 'wav', 'ogg'];
+    var menuParts = {
+        logo: '.st-menu__logo',
+        server: '.server-select',
+        reconnect: '.pt-reconnect',
+        language: '.pt-language',
+        settings: '.side-actions > :first-child',
+        support: '.side-actions > :nth-child(2)',
+        quit: '.side-actions > :last-child'
+    };
+    var loadingParts = {
+        logo: '.enter-screen__logo',
+        tip: '.tip',
+        status: '.progress-panel__labels',
+        progress: '.progress-panel__track'
+    };
     var assets = profile.assets || {};
     var gameName = typeof profile.gameName === 'string' ? profile.gameName.trim() : '';
     var websiteStyle = profile.builtinStyle === 'panopticon';
     var iconColors;
 
-    function mediaUrl(key, extensions) {
-        var file = assets[key];
+    function fileUrl(file, extensions) {
         var match = typeof file === 'string' && /^[0-9a-f]{64}\.([a-z0-9]+)$/.exec(file);
         return match && extensions.indexOf(match[1]) !== -1 ? mediaDir + file : '';
+    }
+
+    function mediaUrl(key, extensions) {
+        return fileUrl(assets[key], extensions);
     }
 
     function luminance(rgb) {
@@ -245,6 +263,144 @@
         return stop;
     }
 
+    function validNumber(value, min, max) {
+        return Number.isFinite(value) && value >= min && value <= max;
+    }
+
+    function mountLayout(stage, layout, selectors, trackChildren) {
+        if (!stage || !layout) return;
+        var parts = Object.keys(selectors).flatMap(function (key) {
+            var change = layout[key];
+            if (!change) return [];
+            var x = validNumber(change.x, 0, 100) ? change.x : undefined;
+            var y = validNumber(change.y, 0, 100) ? change.y : undefined;
+            var sx = validNumber(change.scaleX, .25, 3) ? change.scaleX : 1;
+            var sy = validNumber(change.scaleY, .25, 3) ? change.scaleY : 1;
+            return x === undefined && y === undefined && sx === 1 && sy === 1
+                ? [] : [{ node: null, selector: selectors[key], x: x, y: y, sx: sx, sy: sy }];
+        });
+        if (!parts.length) return;
+        var frame = 0;
+        function resetPart(node) {
+            node.classList.remove('pt-game-layout-part');
+            node.style.removeProperty('--pt-game-layout-transform');
+        }
+        function reset() {
+            parts.forEach(function (part) { if (part.node) resetPart(part.node); });
+        }
+        function update() {
+            frame = 0;
+            reset();
+            var frameRect = stage.getBoundingClientRect();
+            if (!frameRect.width || !frameRect.height || !stage.clientWidth || !stage.clientHeight) return;
+            // CEF reports screen pixels here, whereas transform uses the menu's zoomed design units.
+            var zoomX = frameRect.width / stage.clientWidth;
+            var zoomY = frameRect.height / stage.clientHeight;
+            var transforms = parts.map(function (part) {
+                if (!part.node) return;
+                var rect = part.node.getBoundingClientRect();
+                var x = part.x === undefined ? 0
+                    : (frameRect.left + frameRect.width * part.x / 100 - rect.left - rect.width / 2) / zoomX;
+                var y = part.y === undefined ? 0
+                    : (frameRect.top + frameRect.height * part.y / 100 - rect.top - rect.height / 2) / zoomY;
+                var original = getComputedStyle(part.node).transform;
+                var transform = 'translate(' + x + 'px, ' + y + 'px) ';
+                if (original !== 'none') transform += original + ' ';
+                return transform + 'scale(' + part.sx + ', ' + part.sy + ')';
+            });
+            parts.forEach(function (part, index) {
+                if (!part.node) return;
+                part.node.style.setProperty('--pt-game-layout-transform', transforms[index]);
+                part.node.classList.add('pt-game-layout-part');
+            });
+        }
+        var observer = new ResizeObserver(function () {
+            if (!frame) frame = requestAnimationFrame(update);
+        });
+        function bindNodes() {
+            var changed = false;
+            parts.forEach(function (part) {
+                var node = stage.querySelector(part.selector);
+                if (node === part.node) return;
+                if (part.node) {
+                    observer.unobserve(part.node);
+                    resetPart(part.node);
+                }
+                part.node = node;
+                if (node) observer.observe(node);
+                changed = true;
+            });
+            if (changed) {
+                if (frame) cancelAnimationFrame(frame);
+                update();
+            }
+        }
+        bindNodes();
+        observer.observe(stage);
+        var children;
+        if (trackChildren) {
+            // Language choices arrive asynchronously, after the menu's main React tree mounts.
+            children = new MutationObserver(bindNodes);
+            children.observe(stage, { childList: true });
+        }
+        return function () {
+            if (children) children.disconnect();
+            observer.disconnect();
+            if (frame) cancelAnimationFrame(frame);
+            reset();
+        };
+    }
+
+    function mountDecorations(layer, decorations) {
+        if (!layer || !Array.isArray(decorations)) return;
+        var cleanup = [];
+        decorations.slice(0, 8).forEach(function (item) {
+            if (!item || !validNumber(item.x, 0, 100) || !validNumber(item.y, 0, 100)
+                || !validNumber(item.width, 5, 90)) return;
+            var url = fileUrl(item.asset, backgroundExtensions);
+            if (!url) return;
+            var tile = document.createElement('div');
+            var isVideo = url.endsWith('.webm');
+            var media = document.createElement(isVideo ? 'video' : 'img');
+            var playback;
+            tile.className = 'pt-game-decoration';
+            tile.style.left = item.x + '%';
+            tile.style.top = item.y + '%';
+            tile.style.width = item.width + '%';
+            if (validNumber(item.height, 5, 90)) {
+                tile.style.height = item.height + '%';
+                tile.classList.add('pt-game-decoration--stretch');
+            }
+            function remove() {
+                if (playback) {
+                    playback();
+                    playback = undefined;
+                    media.removeAttribute('src');
+                    media.load();
+                }
+                tile.remove();
+            }
+            if (isVideo) {
+                media.loop = true;
+                media.muted = true;
+                media.defaultMuted = true;
+                media.playsInline = true;
+                media.disablePictureInPicture = true;
+            } else {
+                media.alt = '';
+                media.addEventListener('error', remove, { once: true });
+            }
+            tile.appendChild(media);
+            layer.appendChild(tile);
+            media.src = url;
+            if (isVideo) playback = watchLoopVideo(media, function () {
+                return profile.animatedBackground !== false && layer.isConnected && !layer.hidden;
+            }, remove);
+            cleanup.push(remove);
+        });
+        return function () { cleanup.forEach(function (remove) { remove(); }); };
+    }
+
     function mountBackground(container, key, onReady, canPlay) {
         var url = backgroundUrl(key);
         var carousel = key === 'gameBrowserBackground' && chooserFilter && stockChooser(container);
@@ -343,6 +499,9 @@
         mediaVisible: mediaVisible,
         watchMediaVisibility: watchMediaVisibility,
         watchLoopVideo: watchLoopVideo,
+        mountMenuLayout: function (stage) { return mountLayout(stage, profile.gameMenuLayout, menuParts, true); },
+        hasMenuDecorations: Array.isArray(profile.gameMenuDecorations) && profile.gameMenuDecorations.length > 0,
+        mountMenuDecorations: function (layer) { return mountDecorations(layer, profile.gameMenuDecorations); },
         accentIcon: accentIcon
     };
 
@@ -355,5 +514,15 @@
         });
         var loadingLogo = document.querySelector('.enter-screen__logo');
         if (gameName && loadingLogo) loadingLogo.alt = gameName;
+        var loading = document.querySelector('.enter-screen');
+        if (!loading) return;
+        mountLayout(loading, profile.gameLoadingLayout, loadingParts);
+        if (Array.isArray(profile.gameLoadingDecorations) && profile.gameLoadingDecorations.length) {
+            var layer = document.createElement('div');
+            layer.className = 'pt-game-decorations';
+            layer.setAttribute('aria-hidden', 'true');
+            loading.appendChild(layer);
+            mountDecorations(layer, profile.gameLoadingDecorations);
+        }
     });
 }());

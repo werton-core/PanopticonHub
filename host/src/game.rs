@@ -584,6 +584,10 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         "assets": game_assets,
         "gameLoadingVolume": design.game_loading_volume,
         "backgroundFilters": game_filters,
+        "gameMenuLayout": design.game_menu_layout,
+        "gameLoadingLayout": design.game_loading_layout,
+        "gameMenuDecorations": design.game_menu_decorations,
+        "gameLoadingDecorations": design.game_loading_decorations,
         "skipLoadingScreen": skip_loading_screen,
         "animatedBackground": animated_background.unwrap_or(true),
     });
@@ -629,7 +633,11 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
             installed: hash(bytes),
         });
     }
-    for key in game_assets.values().copied().collect::<BTreeSet<_>>() {
+    let media_keys: BTreeSet<_> = game_assets.values().copied()
+        .chain(design.game_menu_decorations.iter().map(|item| item.asset.as_str()))
+        .chain(design.game_loading_decorations.iter().map(|item| item.asset.as_str()))
+        .collect();
+    for key in media_keys {
         stage_media(&root, &mut session, key)?;
     }
     check_cancel(&cancel)?;

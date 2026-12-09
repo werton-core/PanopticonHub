@@ -86,7 +86,7 @@ function Favorites.Get(directory, project, region, callback, active)
         if row.project == project and row.region == region then consider(address) end
     end
 
-    local url
+    local requestPlan
     local native = directory.Native
     local categories = directory.Categories[project == "panopticon" and project or region]
     if native and native.DirectoryPlan and categories then
@@ -94,7 +94,7 @@ function Favorites.Get(directory, project, region, callback, active)
             local encoded = native.DirectoryPlan(project, region, category)
             local plan = encoded and util.JSONToTable(encoded)
             if type(plan) == "table" then
-                url = url or plan.url
+                if not requestPlan and plan.url then requestPlan = plan end
                 for _, address in ipairs(plan.addresses or {}) do consider(address) end
             end
         end
@@ -139,7 +139,7 @@ function Favorites.Get(directory, project, region, callback, active)
         if #pending == 0 then finish() else directory.PingAddresses(pending, finish, active) end
     end
 
-    if url then directory.FetchRegion(url, resolve) else resolve() end
+    if requestPlan then directory.FetchCatalog(requestPlan, region, resolve, active) else resolve() end
 end
 
 return Favorites

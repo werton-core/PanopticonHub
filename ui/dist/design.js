@@ -17,13 +17,17 @@
             colorPlane: 'Насыщенность и яркость. Стрелки влево и вправо меняют насыщенность, вверх и вниз — яркость.', correction: 'Цветокоррекция',
             editorTabs: 'Разделы оформления', previewTargets: 'Экраны предпросмотра',
             afterLaunch: 'Оформление игры применяется при следующем запуске из хаба.',
-            background: 'Фон', logo: 'Логотип', windowIcon: 'Значок окна',
+            background: 'Фон', logo: 'Логотип', hubWindowIcon: 'Значок окна Hub', gameWindowIcon: 'Значок окна Garry’s Mod',
             choose: 'Выбрать…', restore: 'Вернуть', position: 'Положение',
-            layoutHint: 'Перетащите элементы в предпросмотре или задайте положение в процентах.',
+            layoutHint: 'Перетащите элемент или задайте его положение и размер.',
             shown: 'Показать', play: 'Играть', settings: 'Настройки', social: 'Соцсети',
             onlinePanopticon: 'Онлайн Panopticon', onlineShinri: 'Онлайн Shinri', promo: 'Афиша',
-            minimize: 'Свернуть', close: 'Закрыть', x: 'По горизонтали, %', y: 'По вертикали, %', width: 'Ширина, %',
-            add: 'Добавить файл…', remove: 'Удалить', noDecor: 'Добавьте картинку, GIF или видео поверх фона хаба.',
+            minimize: 'Свернуть', close: 'Закрыть', x: 'По горизонтали, %', y: 'По вертикали, %',
+            size: 'Размер', width: 'Ширина, %', height: 'Высота, %', proportions: 'Сохранять пропорции',
+            relativeSize: '100% — исходный размер элемента.',
+            server: 'Выбор сервера', reconnect: 'Вернуться в игру', language: 'Язык', support: 'Поддержка', quit: 'Выход',
+            tip: 'Подсказка', status: 'Статус загрузки', progress: 'Полоса загрузки',
+            add: 'Добавить файл…', remove: 'Удалить', noDecor: 'Добавьте картинку, GIF или видео поверх фона.',
             decoration: 'Декор', import: 'Импорт…', export: 'Экспорт…', reset: 'Сбросить', cancel: 'Отмена', apply: 'Применить',
             imported: 'Профиль загружен. Нажмите «Применить», чтобы сохранить.', exported: 'Профиль экспортирован.',
             resetDraft: 'Восстановлен стандартный вид. Нажмите «Применить», чтобы сохранить.',
@@ -49,13 +53,17 @@
             colorPlane: 'Saturation and brightness. Use left and right to change saturation, and up and down to change brightness.', correction: 'Color correction',
             editorTabs: 'Appearance sections', previewTargets: 'Preview screens',
             afterLaunch: 'Game appearance takes effect the next time you launch it from the Hub.',
-            background: 'Background', logo: 'Logo', windowIcon: 'Window icon',
+            background: 'Background', logo: 'Logo', hubWindowIcon: 'Hub window icon', gameWindowIcon: 'Garry’s Mod window icon',
             choose: 'Choose…', restore: 'Restore', position: 'Position',
-            layoutHint: 'Drag items in the preview or set their position as percentages.',
+            layoutHint: 'Drag an item or set its position and size.',
             shown: 'Show', play: 'Play', settings: 'Settings', social: 'Social links',
             onlinePanopticon: 'Panopticon online', onlineShinri: 'Shinri online', promo: 'Events',
-            minimize: 'Minimize', close: 'Close', x: 'Horizontal, %', y: 'Vertical, %', width: 'Width, %',
-            add: 'Add file…', remove: 'Remove', noDecor: 'Add an image, GIF or video over the Hub background.',
+            minimize: 'Minimize', close: 'Close', x: 'Horizontal, %', y: 'Vertical, %',
+            size: 'Size', width: 'Width, %', height: 'Height, %', proportions: 'Keep proportions',
+            relativeSize: '100% is the item’s original size.',
+            server: 'Server selection', reconnect: 'Return to game', language: 'Language', support: 'Support', quit: 'Quit',
+            tip: 'Tip', status: 'Loading status', progress: 'Loading bar',
+            add: 'Add file…', remove: 'Remove', noDecor: 'Add an image, GIF or video over the background.',
             decoration: 'Decoration', import: 'Import…', export: 'Export…', reset: 'Reset', cancel: 'Cancel', apply: 'Apply',
             imported: 'Profile loaded. Select Apply to save it.', exported: 'Profile exported.',
             resetDraft: 'Defaults restored. Select Apply to save them.',
@@ -81,13 +89,17 @@
             colorPlane: 'Saturation et luminosité. Utilisez les flèches gauche et droite pour régler la saturation, et haut et bas pour la luminosité.', correction: 'Correction des couleurs',
             editorTabs: 'Sections de l’apparence', previewTargets: 'Écrans d’aperçu',
             afterLaunch: 'L’apparence du jeu s’appliquera au prochain lancement depuis le hub.',
-            background: 'Arrière-plan', logo: 'Logo', windowIcon: 'Icône de fenêtre',
+            background: 'Arrière-plan', logo: 'Logo', hubWindowIcon: 'Icône de la fenêtre du Hub', gameWindowIcon: 'Icône de la fenêtre de Garry’s Mod',
             choose: 'Choisir…', restore: 'Rétablir', position: 'Position',
-            layoutHint: 'Déplacez les éléments dans l’aperçu ou indiquez leur position en pourcentage.',
+            layoutHint: 'Déplacez un élément ou réglez sa position et sa taille.',
             shown: 'Afficher', play: 'Jouer', settings: 'Paramètres', social: 'Réseaux sociaux',
             onlinePanopticon: 'Panopticon en ligne', onlineShinri: 'Shinri en ligne', promo: 'Événements',
-            minimize: 'Réduire', close: 'Fermer', x: 'Horizontale, %', y: 'Verticale, %', width: 'Largeur, %',
-            add: 'Ajouter un fichier…', remove: 'Supprimer', noDecor: 'Ajoutez une image, un GIF ou une vidéo sur le fond du hub.',
+            minimize: 'Réduire', close: 'Fermer', x: 'Horizontale, %', y: 'Verticale, %',
+            size: 'Taille', width: 'Largeur, %', height: 'Hauteur, %', proportions: 'Conserver les proportions',
+            relativeSize: '100 % correspond à la taille d’origine.',
+            server: 'Choix du serveur', reconnect: 'Retour au jeu', language: 'Langue', support: 'Assistance', quit: 'Quitter',
+            tip: 'Astuce', status: 'État du chargement', progress: 'Barre de chargement',
+            add: 'Ajouter un fichier…', remove: 'Supprimer', noDecor: 'Ajoutez une image, un GIF ou une vidéo sur l’arrière-plan.',
             decoration: 'Décoration', import: 'Importer…', export: 'Exporter…', reset: 'Réinitialiser', cancel: 'Annuler', apply: 'Appliquer',
             imported: 'Profil chargé. Choisissez Appliquer pour l’enregistrer.', exported: 'Profil exporté.',
             resetDraft: 'Apparence par défaut rétablie. Choisissez Appliquer pour l’enregistrer.',
@@ -131,6 +143,12 @@
         minimize: {selector: '.topbar [data-pt-design-window="minimize"]', x: 93, y: 6},
         close: {selector: '.topbar .icon-btn.close', x: 97, y: 6},
     };
+    const layoutProfiles = {hub: 'layout', menu: 'gameMenuLayout', loading: 'gameLoadingLayout'};
+    const decorProfiles = {hub: 'decorations', menu: 'gameMenuDecorations', loading: 'gameLoadingDecorations'};
+    const gameParts = {
+        menu: ['logo', 'server', 'reconnect', 'language', 'settings', 'support', 'quit'],
+        loading: ['logo', 'tip', 'status', 'progress'],
+    };
     const assetKey = /^[0-9a-f]{64}\.(?:png|jpe?g|webp|gif|webm|mp4|ico)$/;
     const audioKey = /^[0-9a-f]{64}\.(?:mp3|ogg|wav)$/;
     const soundScreens = {hub: 'hubMusic', menu: 'gameMenuMusic', loading: 'gameLoadingMusic'};
@@ -168,12 +186,14 @@
     let nativeVisible = true;
     let frameScheduled = false;
     let locale;
-    let coordInputs = {};
+    let updatePositionInputs;
     let previewGeometry;
+    let gameGeometry;
     let audioPreview;
     let themes;
     let initialStyle;
     let initialStyleDone = false;
+    const unlockedLayout = new Set();
     const defaultPositions = {};
     const ui = {};
 
@@ -388,6 +408,17 @@
         node.style.setProperty('--pt-design-y', y + 'px');
     }
 
+    function sizeFactors(position) {
+        return {
+            scaleX: geometry(position, 'scaleX', 1),
+            scaleY: geometry(position, 'scaleY', 1),
+        };
+    }
+
+    function hasCoordinates(position) {
+        return Number.isFinite(position?.x) || Number.isFinite(position?.y);
+    }
+
     function setLayoutClasses(profile) {
         const entries = {};
         for (const [id, part] of Object.entries(parts)) {
@@ -395,11 +426,16 @@
             if (!node) continue;
             const position = profile.layout?.[id];
             const hidden = !part.required && position?.hidden === true;
-            const moved = Number.isFinite(position?.x) || Number.isFinite(position?.y);
+            const moved = hasCoordinates(position);
+            const factors = sizeFactors(position);
+            const scaled = factors.scaleX !== 1 || factors.scaleY !== 1;
             node.classList.toggle('pt-design-layout-hidden', hidden);
             node.classList.toggle('pt-design-placed', moved && !hidden);
-            node.classList.toggle('pt-design-layout-shown', !hidden && (moved || position?.hidden === false));
-            entries[id] = {node, hidden, moved};
+            node.classList.toggle('pt-design-scaled', scaled && !hidden);
+            node.classList.toggle('pt-design-layout-shown', !hidden && (moved || scaled || position?.hidden === false));
+            node.style.setProperty('--pt-design-scale-x', factors.scaleX);
+            node.style.setProperty('--pt-design-scale-y', factors.scaleY);
+            entries[id] = {node, hidden, moved, ...factors};
         }
         return entries;
     }
@@ -413,7 +449,10 @@
         const bounds = {};
         for (const [id, item] of Object.entries(entries)) {
             if (item.hidden) continue;
-            const box = item.moved ? {width: item.node.offsetWidth, height: item.node.offsetHeight} : relative(item.node);
+            const box = item.moved ? {
+                width: item.node.offsetWidth * item.scaleX,
+                height: item.node.offsetHeight * item.scaleY,
+            } : relative(item.node);
             if (!box.width || !box.height) continue;
             bounds[id] = {...box, moved: item.moved};
         }
@@ -472,9 +511,10 @@
     function measurePreviewLayout() {
         const key = Object.keys(parts).map((id) => {
             const position = draft.layout?.[id];
-            const moved = Number.isFinite(position?.x) || Number.isFinite(position?.y);
-            return (moved ? 3 : 0) + (position?.hidden === true ? 2 : position?.hidden === false ? 1 : 0);
-        }).join('');
+            const visibility = position?.hidden === true ? 2 : position?.hidden === false ? 1 : 0;
+            const {scaleX, scaleY} = sizeFactors(position);
+            return [hasCoordinates(position), visibility, scaleX, scaleY].join(',');
+        }).join('|');
         if (previewGeometry?.key === key) return previewGeometry.measured;
         // Измеряем черновую раскладку в размерах окна Hub и восстанавливаем классы до отрисовки кадра.
         const measured = measureLayout(setLayoutClasses(draft));
@@ -546,17 +586,21 @@
         }
     }
 
-    function updateDecor(layer, profile, active) {
-        const items = profile.decorations || [];
+    function decorationsFor(profile, target) {
+        return profile?.[decorProfiles[target]] || [];
+    }
+
+    function updateDecor(layer, profile, target, preview) {
+        const items = decorationsFor(profile, target);
         while (layer.childElementCount > items.length) layer.lastElementChild.remove();
         items.forEach((item, index) => {
             const node = layer.children[index] || el('div', 'pt-design-decoration');
             if (!node.parentNode) layer.append(node);
-            const target = active && tool === 'decor';
-            node.classList.toggle('is-editable', target);
-            node.classList.toggle('is-selected', target && selectedDecor === index);
+            const editable = preview && tool === 'decor';
+            node.classList.toggle('is-editable', editable);
+            node.classList.toggle('is-selected', editable && selectedDecor === index);
             node.dataset.decorationIndex = index;
-            if (target) {
+            if (editable) {
                 node.tabIndex = 0;
                 node.setAttribute('role', 'button');
                 node.setAttribute('aria-label', text('decoration') + ' ' + (index + 1));
@@ -566,10 +610,18 @@
                 node.removeAttribute('aria-label');
             }
             node.style.width = clamp(item.width, 5, 90) + '%';
-            showMedia(node, item.asset, '', active ? () => notice('decodeError', true) : null);
+            const stretched = Number.isFinite(item.height);
+            node.classList.toggle('is-stretched', stretched);
+            node.style.height = stretched ? clamp(item.height, 5, 90) + '%' : '';
+            showMedia(node, item.asset, '', preview ? () => notice('decodeError', true) : null);
             const fit = () => {
-                const point = positionIn(layer.getBoundingClientRect(), node.offsetWidth, node.offsetHeight, item);
+                const rect = layer.getBoundingClientRect();
+                const point = target === 'hub' ? positionIn(rect, node.offsetWidth, node.offsetHeight, item) : {
+                    x: rect.width * item.x / 100 - node.offsetWidth / 2,
+                    y: rect.height * item.y / 100 - node.offsetHeight / 2,
+                };
                 setCoords(node, point.x, point.y);
+                if (editable && selectedDecor === index) updatePositionInputs?.();
             };
             if (node.firstChild) {
                 const media = node.firstChild;
@@ -606,7 +658,7 @@
             decorations.setAttribute('aria-hidden', 'true');
             hub.querySelector('.art').after(decorations);
         }
-        if (decorations) updateDecor(decorations, saved, false);
+        if (decorations) updateDecor(decorations, saved, 'hub', false);
         if (locale !== document.documentElement.lang) {
             locale = document.documentElement.lang;
             if (editor?.open && !busy) renderEditor();
@@ -715,6 +767,7 @@
             hub?.classList.remove('pt-design-editing');
             draft = null;
             drag = null;
+            updatePositionInputs = undefined;
             ui.backdrop.mediaUrl = undefined;
             ui.backdrop.replaceChildren();
             ui.surface.replaceChildren();
@@ -772,6 +825,7 @@
         screen = 'hub';
         selection = 'play';
         selectedDecor = 0;
+        unlockedLayout.clear();
         status = null;
         draft = clone(saved);
         busy = !loaded;
@@ -797,18 +851,23 @@
     }
 
     function renderEditor() {
+        updatePositionInputs = undefined;
         setColor(editor, draft);
         ui.heading.textContent = text('title');
         ui.previewHeading.textContent = text('live');
         identifyButton(ui.close, text('close'));
         ui.close.disabled = busy;
         ui.tools.setAttribute('aria-label', text('editorTabs'));
-        const tools = screen === 'hub' ? ['appearance', 'media', 'sound', 'layout', 'decor'] : ['appearance', 'media', 'sound'];
+        const tools = ['appearance', 'media', 'sound', 'layout', 'decor'];
         ui.tools.replaceChildren(...tools.map((id) => {
             const node = button(text(id), () => {
                 stopAudioPreview();
                 tool = id;
-                if (tool === 'sound' && !soundScreens[screen]) screen = 'menu';
+                if ((tool === 'sound' && !soundScreens[screen]) ||
+                    ((tool === 'layout' || tool === 'decor') && !layoutProfiles[screen])) {
+                    screen = 'menu';
+                    selectedDecor = 0;
+                }
                 renderEditor();
                 ui.area.scrollTop = 0;
                 ui.tools.querySelector('[aria-pressed="true"]')?.focus();
@@ -818,13 +877,14 @@
             node.disabled = busy || !loaded;
             return node;
         }));
-        const targets = tool === 'layout' || tool === 'decor' ? ['hub']
+        const targets = tool === 'layout' || tool === 'decor' ? Object.keys(layoutProfiles)
             : tool === 'sound' ? Object.keys(soundScreens) : Object.keys(screens);
         ui.screens.setAttribute('aria-label', text('previewTargets'));
         ui.screens.replaceChildren(...targets.map((id) => {
             const node = button(text(id), () => {
                 stopAudioPreview();
                 screen = id;
+                selectedDecor = 0;
                 renderEditor();
                 ui.screens.querySelector('[aria-pressed="true"]')?.focus();
             }, 'pt-design-screen');
@@ -834,8 +894,9 @@
             return node;
         }));
         ui.inspector.inert = busy || !loaded;
-        renderInspector();
+        if (tool === 'layout' && !availableParts().includes(selection)) selection = availableParts()[0];
         renderPreview();
+        renderInspector();
         renderFooter();
         renderNotice();
     }
@@ -848,6 +909,8 @@
         const resetButton = button(text('reset'), () => {
             stopAudioPreview();
             draft = {version: 1};
+            selectedDecor = 0;
+            unlockedLayout.clear();
             notice('resetDraft');
             renderEditor();
             syncDraftMedia();
@@ -863,7 +926,7 @@
     }
 
     function renderInspector() {
-        coordInputs = {};
+        updatePositionInputs = undefined;
         ui.inspector.replaceChildren();
         if (tool === 'appearance') appearanceFields();
         if (tool === 'media') mediaFields();
@@ -1106,7 +1169,7 @@
 
     function mediaFields() {
         for (const [index, slot] of screens[screen].entries()) {
-            const label = ['background', 'logo', 'windowIcon'][index];
+            const label = ['background', 'logo', screen === 'hub' ? 'hubWindowIcon' : 'gameWindowIcon'][index];
             const block = el('section', 'st-block pt-design-block pt-design-media-row');
             const card = el('div', 'pt-design-media-card');
             const heading = el('div', 'pt-design-media-info');
@@ -1314,12 +1377,34 @@
     }
 
     function availableParts() {
+        if (screen !== 'hub') return gameParts[screen] || [];
         return Object.keys(parts).filter((id) => id !== 'promo' || hub.querySelector(parts.promo.selector) || draft.layout?.promo);
     }
 
     function changeLayout(values) {
-        draft.layout ||= {};
-        draft.layout[selection] = {...draft.layout[selection], ...values};
+        const layout = draft[layoutProfiles[screen]] ||= {};
+        layout[selection] = {...layout[selection], ...values};
+    }
+
+    function layoutPosition() {
+        return draft[layoutProfiles[screen]]?.[selection];
+    }
+
+    function layoutValues() {
+        const position = layoutPosition();
+        const anchor = (screen === 'hub' ? defaultPositions[selection] || parts[selection] : gameGeometry?.points[selection]) ||
+            {x: 50, y: 50};
+        const {scaleX, scaleY} = sizeFactors(position);
+        return {x: geometry(position, 'x', anchor.x), y: geometry(position, 'y', anchor.y), width: scaleX * 100, height: scaleY * 100};
+    }
+
+    function layoutLockKey() {
+        return screen + '/' + selection;
+    }
+
+    function layoutLocked() {
+        const {scaleX, scaleY} = sizeFactors(layoutPosition());
+        return !unlockedLayout.has(layoutLockKey()) && scaleX === scaleY;
     }
 
     function layoutFields() {
@@ -1334,7 +1419,7 @@
             }, 'pt-design-layout-select');
             select.setAttribute('aria-pressed', String(selection === id));
             line.append(select);
-            if (!parts[id].required) {
+            if (screen === 'hub' && !parts[id].required) {
                 const toggle = el('input');
                 toggle.type = 'checkbox';
                 toggle.checked = !draft.layout?.[id]?.hidden;
@@ -1352,52 +1437,113 @@
             }
             list.append(line);
         }
-        const position = draft.layout?.[selection];
-        const anchor = defaultPositions[selection] || parts[selection];
-        ui.inspector.append(list, coordinates(position, anchor, changeLayout, () => {
-            if (position?.hidden) draft.layout[selection] = {hidden: true};
-            else delete draft.layout?.[selection];
+        ui.inspector.append(list);
+        if (!selection) return;
+        ui.inspector.append(coordinates({
+            layout: true,
+            values: layoutValues,
+            locked: layoutLocked,
+            lock(locked) {
+                if (locked) {
+                    unlockedLayout.delete(layoutLockKey());
+                    changeLayout({scaleY: sizeFactors(layoutPosition()).scaleX});
+                } else unlockedLayout.add(layoutLockKey());
+            },
+            change(axis, value) {
+                if (axis === 'x' || axis === 'y') changeLayout({[axis]: value});
+                else if (layoutLocked()) changeLayout({scaleX: value / 100, scaleY: value / 100});
+                else changeLayout({[axis === 'width' ? 'scaleX' : 'scaleY']: value / 100});
+            },
+            restore() {
+                const position = layoutPosition();
+                if (position?.hidden) draft.layout[selection] = {hidden: true};
+                else delete draft[layoutProfiles[screen]]?.[selection];
+                unlockedLayout.delete(layoutLockKey());
+            },
         }));
     }
 
-    function coordinates(position, anchor, change, reset, includeWidth = false) {
+    function coordinates({layout, values, locked, lock, change, restore}) {
         const block = el('section', 'st-block pt-design-block pt-design-position');
         const heading = el('div', 'pt-design-position-heading');
         heading.append(el('h2', 'st-set-name', text('position')));
-        if (reset) heading.append(button(text('restore'), () => {
-            reset();
-            renderInspector();
+        if (restore) heading.append(button(text('restore'), () => {
+            restore();
             placePreview();
+            updatePositionInputs(true);
         }));
-        const fields = el('div', 'pt-design-coordinates');
-        for (const axis of includeWidth ? ['x', 'y', 'width'] : ['x', 'y']) {
-            const input = el('input');
-            input.type = 'number';
-            input.min = axis === 'width' ? '5' : '0';
-            input.max = axis === 'width' ? '90' : '100';
-            input.value = Math.round(geometry(position, axis, anchor[axis]));
-            input.addEventListener('change', () => {
-                const value = clamp(Number(input.value), Number(input.min), Number(input.max));
-                input.value = value;
-                change({[axis]: value});
-                placePreview();
-            });
-            coordInputs[axis] = input;
-            fields.append(titleRow(text(axis), input));
+        const positions = el('div', 'pt-design-coordinates');
+        const sizes = el('div', 'pt-design-coordinates');
+        const sizeHeading = el('div', 'pt-design-position-heading pt-design-size-heading');
+        const proportion = el('input');
+        proportion.type = 'checkbox';
+        const switcher = el('label', 'st-toggle');
+        switcher.append(proportion, el('span', 'st-toggle__track'), el('span', 'st-toggle__thumb'));
+        const toggle = el('div', 'pt-design-proportion');
+        toggle.append(el('span', '', text('proportions')), switcher);
+        proportion.setAttribute('aria-label', text('proportions'));
+        proportion.addEventListener('change', () => {
+            lock(proportion.checked);
+            placePreview();
+            updatePositionInputs(true);
+        });
+        sizeHeading.append(el('h2', 'st-set-name', text('size')), toggle);
+        const controls = [];
+        for (const axis of ['x', 'y', 'width', 'height']) {
+            const isPosition = axis === 'x' || axis === 'y';
+            const [min, max] = isPosition ? [0, 100] : layout ? [25, 300] : [5, 90];
+            const row = el('div', 'pt-design-coordinate');
+            row.dataset.axis = axis;
+            const caption = el('span', '', text(axis));
+            const range = el('input', 'st-volume__range');
+            range.type = 'range';
+            const number = el('input', 'pt-design-coordinate-value');
+            number.type = 'number';
+            function apply(input) {
+                if (Number.isFinite(input.valueAsNumber)) {
+                    change(axis, Math.round(clamp(input.valueAsNumber, min, max) * 10) / 10);
+                    placePreview();
+                }
+                updatePositionInputs(true);
+            }
+            for (const input of [range, number]) {
+                input.min = min;
+                input.max = max;
+                input.step = '0.1';
+                input.setAttribute('aria-label', text(axis));
+            }
+            range.addEventListener('input', () => apply(range));
+            number.addEventListener('change', () => apply(number));
+            row.append(caption, range, number);
+            (isPosition ? positions : sizes).append(row);
+            controls.push({axis, min, max, range, number});
         }
-        block.append(heading, fields);
+        updatePositionInputs = (force = false) => {
+            const current = values();
+            proportion.checked = locked();
+            for (const {axis, min, max, range, number} of controls) {
+                const value = Math.round(current[axis] * 10) / 10;
+                range.value = value;
+                range.style.setProperty('--st-volume', (clamp(value, min, max) - min) * 100 / (max - min) + '%');
+                if (force || document.activeElement !== number) number.value = value;
+                range.disabled = number.disabled = !layout && axis === 'height' && proportion.checked;
+            }
+        };
+        block.append(heading, positions, sizeHeading, sizes);
+        if (layout) block.append(el('p', 'pt-design-tip', text('relativeSize')));
+        updatePositionInputs();
         return block;
     }
 
     function decorFields() {
-        const items = draft.decorations || [];
+        const items = decorationsFor(draft, screen);
         const block = el('section', 'st-block pt-design-block pt-design-decor-panel');
-        const add = button(text('add'), () => pickAsset('decoration'));
+        const add = button(text('add'), () => pickAsset(screen === 'hub' ? 'decoration' : 'gameDecoration'));
         add.disabled = items.length >= 8;
         const line = el('div', 'pt-design-position-heading');
         line.append(el('h2', 'st-set-name', text('decor')), add);
         block.append(line);
-        if (!items.length) block.append(el('p', 'pt-design-tip', text('noDecor') + ' ' + formats.hubBackground));
+        if (!items.length) block.append(el('p', 'pt-design-tip', text('noDecor') + ' ' + formats[screen === 'hub' ? 'hubBackground' : 'gameBackground']));
         const choices = el('div', 'pt-design-decor-choices');
         items.forEach((item, index) => {
             const label = text('decoration') + ' ' + (index + 1);
@@ -1416,7 +1562,19 @@
         ui.inspector.append(block);
         const current = items[selectedDecor];
         if (current) {
-            ui.inspector.append(coordinates(current, current, (values) => Object.assign(current, values), null, true));
+            const measuredHeight = () => {
+                const node = ui.decorations.children[selectedDecor];
+                return node && ui.stage.clientHeight ? node.offsetHeight / ui.stage.clientHeight * 100 : current.width;
+            };
+            ui.inspector.append(coordinates({
+                values: () => ({...current, height: current.height ?? measuredHeight()}),
+                locked: () => current.height == null,
+                lock(locked) {
+                    if (locked) delete current.height;
+                    else current.height = Math.round(clamp(measuredHeight(), 5, 90) * 10) / 10;
+                },
+                change(axis, value) { current[axis] = value; },
+            }));
             ui.inspector.append(button(text('remove'), () => {
                 items.splice(selectedDecor, 1);
                 selectedDecor = Math.max(0, Math.min(selectedDecor, items.length - 1));
@@ -1439,6 +1597,19 @@
         applyBackgroundFilter(ui.backdrop, draft, slot);
     }
 
+    function gamePreviewPart(id, className, label) {
+        const editable = tool === 'layout';
+        const node = el(editable ? 'button' : 'div', 'pt-design-game-part ' + className, label);
+        node.dataset.part = id;
+        if (editable) {
+            node.type = 'button';
+            identifyButton(node, text(id));
+            node.classList.add('is-editable');
+        }
+        ui.surface.append(node);
+        return node;
+    }
+
     function renderPreview() {
         const [, logoSlot] = screens[screen];
         updateWindowIdentity();
@@ -1446,9 +1617,11 @@
         ui.stage.classList.toggle('pt-design-game-default', screen !== 'hub' && !draft.accent);
         ui.stockBase.hidden = ui.stockLighting.hidden = screen !== 'hub';
         renderPreviewBackdrop();
-        ui.tip.textContent = screen !== 'hub' ? text('afterLaunch') : tool === 'layout' || tool === 'decor' ? text('layoutHint') : '';
+        const editing = tool === 'layout' || tool === 'decor';
+        ui.tip.textContent = [editing && text('layoutHint'), screen !== 'hub' && text('afterLaunch')].filter(Boolean).join(' ');
         ui.tip.hidden = !ui.tip.textContent;
         ui.surface.replaceChildren();
+        gameGeometry = undefined;
         if (screen === 'hub') {
             for (const id of availableParts()) {
                 if (draft.layout?.[id]?.hidden && !parts[id].required) continue;
@@ -1479,19 +1652,23 @@
             ui.surface.append(fixed);
         } else {
             if (screen !== 'browser') {
-                const logo = el('div', 'pt-design-game-logo');
+                const logo = gamePreviewPart('logo', 'pt-design-game-logo');
+                logo.classList.toggle('is-custom', assetKey.test(draft.assets?.[logoSlot] || ''));
                 showMedia(logo, draft.assets?.[logoSlot], defaultAsset(logoSlot), () => notice('decodeError', true));
-                ui.surface.append(logo);
             }
             if (screen === 'menu') {
-                const selected = el('div', 'pt-design-game-menu');
+                const selected = gamePreviewPart('server', 'pt-design-game-menu');
                 selected.append(el('span', '', text('activeServer')), el('b', '', text('noServer')));
-                const buttons = el('div', 'pt-design-game-actions');
-                buttons.setAttribute('aria-hidden', 'true');
-                for (const icon of ['⚙', '◖◗', '↪']) buttons.append(el('span', '', icon));
+                if (tool === 'layout' || draft.gameMenuLayout?.reconnect) {
+                    gamePreviewPart('reconnect', 'pt-design-game-reconnect', text('reconnect'));
+                }
+                const lang = (document.documentElement.lang || 'en').slice(0, 2).toUpperCase();
+                for (const [id, glyph] of [['language', lang], ['settings', icons.settings], ['support', '◖◗'], ['quit', '↪']]) {
+                    gamePreviewPart(id, 'pt-design-game-control', glyph);
+                }
                 const music = el('span', 'pt-design-game-music', '♪');
                 music.setAttribute('aria-hidden', 'true');
-                ui.surface.append(selected, buttons, music);
+                ui.surface.append(music);
             }
             if (screen === 'browser') {
                 const panel = el('div', 'pt-design-game-list');
@@ -1513,20 +1690,26 @@
                 ui.surface.append(panel);
             }
             if (screen === 'loading') {
-                const bar = el('div', 'pt-design-game-progress');
-                bar.append(el('span', '', text('connecting')), el('i'));
-                ui.surface.append(el('strong', 'pt-design-game-target', text('serverOne')), bar);
+                const tip = gamePreviewPart('tip', 'pt-design-game-tip');
+                tip.append(el('strong', '', text('tip')), el('span', '', text('connecting')));
+                const status = gamePreviewPart('status', 'pt-design-game-status');
+                status.append(el('span', '', text('connecting')), el('span', '', '70%'));
+                gamePreviewPart('progress', 'pt-design-game-progress');
             }
         }
         placePreview();
     }
 
     function placePreview() {
-        if (!draft || screen !== 'hub') {
+        if (!draft || !layoutProfiles[screen]) {
             ui.decorations.replaceChildren();
             return;
         }
-        updateDecor(ui.decorations, draft, true);
+        updateDecor(ui.decorations, draft, screen, true);
+        if (screen !== 'hub') {
+            placeGamePreview();
+            return;
+        }
         const marker = ui.surface.querySelector('.pt-design-preview-brush');
         if (!marker) return;
         const measured = measurePreviewLayout();
@@ -1534,20 +1717,56 @@
         if (!rect.width || !rect.height) return;
         const scaleX = ui.stage.clientWidth / rect.width;
         const scaleY = ui.stage.clientHeight / rect.height;
-        function fit(node, box) {
+        function fit(node, box, factors = {scaleX: 1, scaleY: 1}) {
             node.hidden = !box;
             if (!box) return;
-            node.style.width = box.width * scaleX + 'px';
-            node.style.height = box.height * scaleY + 'px';
+            node.style.width = box.width * scaleX / factors.scaleX + 'px';
+            node.style.height = box.height * scaleY / factors.scaleY + 'px';
+            node.style.scale = factors.scaleX + ' ' + factors.scaleY;
             setCoords(node, box.x * scaleX, box.y * scaleY);
         }
         fit(marker, fixed);
         const placed = projectLayout(measured, draft);
         ui.surface.querySelectorAll('[data-part]').forEach((node) => {
             const id = node.dataset.part;
-            fit(node, placed[id]);
+            fit(node, placed[id], sizeFactors(draft.layout?.[id]));
             node.classList.toggle('is-selected', tool === 'layout' && selection === id);
         });
+        updatePositionInputs?.();
+    }
+
+    function placeGamePreview() {
+        const stage = ui.stage.getBoundingClientRect();
+        if (!stage.width || !stage.height) return;
+        const nodes = [...ui.surface.querySelectorAll('[data-part]')];
+        if (!gameGeometry || gameGeometry.width !== stage.width || gameGeometry.height !== stage.height) {
+            for (const node of nodes) {
+                node.style.translate = '';
+                node.style.scale = '';
+            }
+            const points = {};
+            for (const node of nodes) {
+                const rect = node.getBoundingClientRect();
+                points[node.dataset.part] = {
+                    x: (rect.left + rect.width / 2 - stage.left) / stage.width * 100,
+                    y: (rect.top + rect.height / 2 - stage.top) / stage.height * 100,
+                };
+            }
+            gameGeometry = {width: stage.width, height: stage.height, points};
+        }
+        const layout = draft[layoutProfiles[screen]];
+        for (const node of nodes) {
+            const id = node.dataset.part;
+            const anchor = gameGeometry.points[id];
+            const position = layout?.[id];
+            const dx = (geometry(position, 'x', anchor.x) - anchor.x) * stage.width / 100;
+            const dy = (geometry(position, 'y', anchor.y) - anchor.y) * stage.height / 100;
+            const {scaleX, scaleY} = sizeFactors(position);
+            node.style.translate = 'calc(var(--pt-game-anchor-x, 0px) + ' + dx + 'px) ' + dy + 'px';
+            node.style.scale = scaleX + ' ' + scaleY;
+            node.classList.toggle('is-selected', tool === 'layout' && selection === id);
+        }
+        updatePositionInputs?.();
     }
 
     function moveTarget(node) {
@@ -1567,9 +1786,9 @@
     function moveTargetTo(x, y) {
         const point = {x: percent(x), y: percent(y)};
         if (tool === 'layout') changeLayout(point);
-        else Object.assign(draft.decorations[selectedDecor], point);
-        for (const axis of ['x', 'y']) if (coordInputs[axis]) coordInputs[axis].value = point[axis];
+        else Object.assign(decorationsFor(draft, screen)[selectedDecor], point);
         placePreview();
+        updatePositionInputs?.(true);
     }
 
     function startMove(event) {
@@ -1603,12 +1822,14 @@
         if (!delta) return;
         selectTarget(target);
         const step = event.shiftKey ? 10 : 2;
-        moveTargetTo(Number(coordInputs.x.value) + delta[0] * step, Number(coordInputs.y.value) + delta[1] * step);
+        const {x, y} = tool === 'layout' ? layoutValues() : decorationsFor(draft, screen)[selectedDecor];
+        moveTargetTo(x + delta[0] * step, y + delta[1] * step);
         event.preventDefault();
     }
 
     function draftMediaKeys() {
-        return [...new Set([...Object.values(draft?.assets || {}), ...(draft?.decorations || []).map((item) => item.asset)])];
+        const decorations = Object.keys(decorProfiles).flatMap((target) => decorationsFor(draft, target));
+        return [...new Set([...Object.values(draft?.assets || {}), ...decorations.map((item) => item.asset)])];
     }
 
     function syncDraftMedia() {
@@ -1642,10 +1863,11 @@
                 notice('decodeError', true);
                 return;
             }
-            if (slot === 'decoration') {
-                draft.decorations ||= [];
-                selectedDecor = draft.decorations.length;
-                draft.decorations.push({asset: key, x: 50, y: 48, width: 25});
+            if (slot === 'decoration' || slot === 'gameDecoration') {
+                const items = draft[decorProfiles[screen]] ||= [];
+                if (items.length >= 8) return;
+                selectedDecor = items.length;
+                items.push({asset: key, x: 50, y: 48, width: 25});
             } else {
                 draft.assets ||= {};
                 draft.assets[slot] = key;
@@ -1664,8 +1886,8 @@
             screen = soundScreen || Object.keys(screens).find((id) => screens[id].includes(slot)) || 'hub';
         } else {
             tool = 'decor';
-            screen = 'hub';
-            selectedDecor = draft.decorations.findIndex((item) => item.asset === issue);
+            screen = Object.keys(decorProfiles).find((target) => decorationsFor(draft, target).some((item) => item.asset === issue));
+            selectedDecor = decorationsFor(draft, screen).findIndex((item) => item.asset === issue);
         }
         notice('decodeError', true);
         return false;
@@ -1676,6 +1898,7 @@
             const profile = await window.electron.invoke('designImport');
             if (!profile) return;
             draft = profile;
+            unlockedLayout.clear();
             selectedDecor = 0;
             if (await checkProfile()) notice('imported');
         }, 'importError');

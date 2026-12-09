@@ -46,6 +46,43 @@
     object-fit: cover;
 }
 
+.pt-game-layout-part {
+    transform: var(--pt-game-layout-transform) !important;
+    transform-origin: center;
+}
+
+.pt-game-decorations {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.pt-game-decoration {
+    position: absolute;
+    transform: translate(-50%, -50%);
+}
+
+.pt-game-decoration > * {
+    display: block;
+    width: 100%;
+}
+
+.pt-game-decoration--stretch > * {
+    height: 100%;
+    object-fit: fill;
+}
+
+.pt-game-decorations ~ .server-select,
+.pt-game-decorations ~ .pt-reconnect,
+.pt-game-decorations ~ .side-actions {
+    z-index: 2;
+}
+
 .pt-design-panopticon .pt-menu-backdrop__settings { filter: brightness(.4392); }
 .pt-design-filter-menu .pt-menu-backdrop__settings { filter: var(--pt-design-menu-filter); }
 

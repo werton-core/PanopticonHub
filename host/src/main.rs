@@ -653,7 +653,7 @@ fn actor(
                         Some(slot @ ("hubBackground" | "gameMenuBackground" | "gameBrowserBackground"
                             | "gameLoadingBackground" | "hubLogo" | "gameLogo" | "hubIcon" | "gameIcon"
                             | "hubMusic" | "gameMenuMusic" | "gameLoadingMusic"
-                            | "decoration")) => Ok(DesignDialog::Asset(slot.into())),
+                            | "decoration" | "gameDecoration")) => Ok(DesignDialog::Asset(slot.into())),
                         _ => Err("Неизвестный элемент оформления.".into()),
                     },
                     ("designImport", []) => Ok(DesignDialog::Import),

@@ -3,7 +3,7 @@
 
     var directory = {
         project: 'panopticon', region: 'cis', category: 'lobby',
-        categories: ['lobby', 'game', 'favorite'], status: 'ready'
+        categories: ['lobby', 'fast_game', 'game', 'recent', 'favorite'], status: 'ready'
     };
     window.PTHubProjectState = function (next) {
         directory = next;

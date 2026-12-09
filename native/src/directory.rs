@@ -9,6 +9,8 @@ use std::{
 const CATEGORIES: &[&str] = &["lobby", "game", "story", "media", "other", "test"];
 const MAX_RESPONSE: usize = 1024 * 1024;
 const MAX_DIRECTORY_AGE: Duration = Duration::from_secs(10 * 60);
+const MAX_PANOPTICON_AGE: Duration = Duration::from_secs(2 * 60);
+const PANOPTICON_URL: &str = "https://panopticon-trial.ru/public/servers";
 const LOBBY: &[&str] = &["45.11.16.75:27713"];
 const GAMES: &[&str] = &[
     "169.58.64.34:27025",
@@ -26,9 +28,13 @@ static SEEDS: LazyLock<Value> = LazyLock::new(|| {
 
 pub fn plan(project: &str, region: &str, category: &str) -> Option<Value> {
     match (project, region, category) {
-        ("panopticon", "global", "lobby" | "game") => Some(json!({"status": "noGlobal"})),
+        ("panopticon", "global", "lobby" | "game" | "fast_game") => {
+            Some(json!({"status": "noGlobal"}))
+        }
         ("panopticon", "cis", "lobby") => Some(json!({"addresses": LOBBY})),
-        ("panopticon", "cis", "game") => Some(json!({"addresses": GAMES})),
+        ("panopticon", "cis", "game" | "fast_game") => {
+            Some(json!({"url": PANOPTICON_URL, "addresses": GAMES}))
+        }
         ("shinri", "cis" | "global", category) if CATEGORIES.contains(&category) => {
             let domain = if region == "cis" {
                 "shinri-trial.ru"
@@ -37,6 +43,7 @@ pub fn plan(project: &str, region: &str, category: &str) -> Option<Value> {
             };
             Some(json!({
                 "url": format!("https://{domain}/api/servers"),
+                "fallbackUrl": PANOPTICON_URL,
                 "addresses": SEEDS[region][category].as_array().cloned().unwrap_or_default(),
             }))
         }
@@ -53,10 +60,23 @@ fn parse_at(body: &[u8], now: SystemTime) -> Option<Value> {
         return None;
     }
     let response: Value = serde_json::from_slice(body).ok()?;
-    let updated = UNIX_EPOCH.checked_add(Duration::from_millis(response["updatedAt"].as_u64()?))?;
-    if now.duration_since(updated).unwrap_or_default() > MAX_DIRECTORY_AGE
-        || updated.duration_since(now).unwrap_or_default() > MAX_DIRECTORY_AGE
-    {
+    if let Some(games) = response.get("quickGames") {
+        let mut groups = parse_panopticon(games, response["checkedAt"].as_u64()?, now)?;
+        for (region, mirror_key) in [("cis", "ru"), ("global", "global")] {
+            let catalog = &response["shinri"]["catalogs"][mirror_key];
+            if catalog["region"] == mirror_key {
+                if let Some(catalog) = parse_shinri(catalog, now) {
+                    groups["shinri"][region] = catalog;
+                }
+            }
+        }
+        return Some(groups);
+    }
+    parse_shinri(&response, now)
+}
+
+fn parse_shinri(response: &Value, now: SystemTime) -> Option<Value> {
+    if !fresh(response["updatedAt"].as_u64()?, now, MAX_DIRECTORY_AGE) {
         return None;
     }
     let mut groups = json!({
@@ -109,6 +129,41 @@ fn parse_at(body: &[u8], now: SystemTime) -> Option<Value> {
         }));
     }
     (servers.is_empty() || valid_rows > 0).then_some(groups)
+}
+
+fn fresh(timestamp: u64, now: SystemTime, max_age: Duration) -> bool {
+    let Some(updated) = UNIX_EPOCH.checked_add(Duration::from_millis(timestamp)) else {
+        return false;
+    };
+    now.duration_since(updated).or_else(|_| updated.duration_since(now))
+        .is_ok_and(|age| age <= max_age)
+}
+
+fn parse_panopticon(games: &Value, timestamp: u64, now: SystemTime) -> Option<Value> {
+    if !fresh(timestamp, now, MAX_PANOPTICON_AGE) {
+        return None;
+    }
+    let mut quick = Vec::new();
+    let mut seen = HashSet::new();
+    for row in games.as_array()? {
+        let Some(address) = row["address"].as_str().filter(|address| GAMES.contains(address)) else {
+            continue;
+        };
+        let Some(name) = text(&row["name"], 512) else {
+            continue;
+        };
+        if row["category"] == "fast_game" && seen.insert(address) {
+            quick.push(json!({
+                "address": address,
+                "name": name,
+                "map": text(&row["map"], 128),
+                "players": count(&row["online"]),
+                "maxplayers": count(&row["maxPlayers"]),
+                "password": row["password"].as_bool(),
+            }));
+        }
+    }
+    Some(json!({"fast_game": quick}))
 }
 
 fn text(value: &Value, limit: usize) -> Option<&str> {
@@ -192,6 +247,10 @@ mod tests {
             plan("panopticon", "cis", "game").unwrap()["addresses"],
             json!(GAMES)
         );
+        assert_eq!(
+            plan("panopticon", "cis", "fast_game").unwrap()["url"],
+            PANOPTICON_URL
+        );
         for region in ["cis", "global"] {
             assert!(
                 plan("shinri", region, "lobby").unwrap()["addresses"]
@@ -208,5 +267,47 @@ mod tests {
                     .all(|address| public_address(address.as_str().unwrap())));
             }
         }
+    }
+
+    #[test]
+    fn reads_current_panopticon_matches_without_claiming_unreported_slots() {
+        let body = json!({"checkedAt": UPDATED, "quickGames": [
+            {"address": GAMES[0], "name": "Quick game", "category": "fast_game", "online": null},
+            {"address": GAMES[0], "name": "Duplicate", "category": "fast_game", "online": 22},
+            {"address": GAMES[1], "name": "Private game", "category": "game", "online": 1},
+            {"address": "127.0.0.1:27025", "name": "Unknown host", "category": "fast_game"},
+        ]}).to_string();
+        let rows = parse_at(body.as_bytes(), current_time()).unwrap();
+        assert_eq!(rows["fast_game"].as_array().unwrap().len(), 1);
+        assert_eq!(rows["fast_game"][0]["address"], GAMES[0]);
+        assert_eq!(rows["fast_game"][0]["players"], Value::Null);
+        assert!(rows.get("game").is_none());
+        assert!(parse_at(body.as_bytes(), current_time() + MAX_PANOPTICON_AGE * 2).is_none());
+    }
+
+    #[test]
+    fn validates_each_mirrored_catalog_independently() {
+        let mut body = json!({
+            "checkedAt": UPDATED, "quickGames": [],
+            "shinri": {"catalogs": {
+                "ru": {"region": "ru", "updatedAt": UPDATED, "servers": [
+                    {"address": "185.71.66.87:28016", "name": "CIS quick", "category": "f", "online": 3},
+                    {"address": "192.168.1.1:28015", "name": "LAN", "category": "f", "online": 1}
+                ]},
+                "global": {"region": "global", "updatedAt": UPDATED, "servers": [
+                    {"address": "203.23.179.220:27027", "name": "Global quick", "category": "f", "online": 6}
+                ]}
+            }}
+        });
+        let parsed = parse_at(body.to_string().as_bytes(), current_time()).unwrap();
+        assert_eq!(parsed["shinri"]["cis"]["game"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["shinri"]["cis"]["game"][0]["name"], "CIS quick");
+        assert_eq!(parsed["shinri"]["global"]["game"][0]["name"], "Global quick");
+
+        body["shinri"]["catalogs"]["ru"]["updatedAt"] = json!(UPDATED - 900_000);
+        body["shinri"]["catalogs"]["global"]["region"] = json!("ru");
+        let parsed = parse_at(body.to_string().as_bytes(), current_time()).unwrap();
+        assert!(parsed.get("shinri").is_none());
+        assert_eq!(parsed["fast_game"], json!([]));
     }
 }

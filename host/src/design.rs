@@ -37,6 +37,9 @@ const LAYOUT_IDS: &[&str] = &[
     "minimize",
     "close",
 ];
+const GAME_MENU_LAYOUT_IDS: &[&str] =
+    &["logo", "server", "reconnect", "language", "settings", "support", "quit"];
+const GAME_LOADING_LAYOUT_IDS: &[&str] = &["logo", "tip", "status", "progress"];
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -58,8 +61,16 @@ pub struct Profile {
     pub background_filters: BTreeMap<String, BackgroundFilter>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub layout: BTreeMap<String, Layout>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub game_menu_layout: BTreeMap<String, Layout>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub game_loading_layout: BTreeMap<String, Layout>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorations: Vec<Decoration>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub game_menu_decorations: Vec<Decoration>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub game_loading_decorations: Vec<Decoration>,
 }
 
 impl Default for Profile {
@@ -74,7 +85,11 @@ impl Default for Profile {
             game_loading_volume: None,
             background_filters: BTreeMap::new(),
             layout: BTreeMap::new(),
+            game_menu_layout: BTreeMap::new(),
+            game_loading_layout: BTreeMap::new(),
             decorations: Vec::new(),
+            game_menu_decorations: Vec::new(),
+            game_loading_decorations: Vec::new(),
         }
     }
 }
@@ -119,7 +134,7 @@ impl BackgroundFilter {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Layout {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<f64>,
@@ -127,6 +142,37 @@ pub struct Layout {
     pub y: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_y: Option<f64>,
+}
+
+fn normalize_layout(
+    layout: &mut BTreeMap<String, Layout>,
+    ids: &[&str],
+    can_hide: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    for (key, item) in &mut *layout {
+        if !ids.contains(&key.as_str())
+            || [item.x, item.y].into_iter().flatten().any(|v| !(0.0..=100.0).contains(&v))
+        {
+            return Err("Недопустимое положение элемента оформления.".into());
+        }
+        for scale in [&mut item.scale_x, &mut item.scale_y] {
+            if scale.is_some_and(|value| !(0.25..=3.0).contains(&value)) {
+                return Err("Недопустимый размер элемента оформления.".into());
+            }
+            if *scale == Some(1.0) {
+                *scale = None;
+            }
+        }
+        if !can_hide(key) {
+            item.hidden = None;
+        }
+    }
+    layout.retain(|_, item| *item != Layout::default());
+    Ok(())
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -136,6 +182,8 @@ pub struct Decoration {
     pub x: f64,
     pub y: f64,
     pub width: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -145,6 +193,7 @@ enum Slot {
     Logo,
     Icon,
     Decoration,
+    GameDecoration,
     Music,
 }
 
@@ -159,6 +208,7 @@ impl Slot {
             "hubIcon" | "gameIcon" => Some(Self::Icon),
             "hubMusic" | "gameMenuMusic" | "gameLoadingMusic" => Some(Self::Music),
             "decoration" => Some(Self::Decoration),
+            "gameDecoration" => Some(Self::GameDecoration),
             _ => None,
         }
     }
@@ -168,7 +218,7 @@ impl Slot {
             Self::HubBackground | Self::Decoration => {
                 kind.image() || matches!(kind, Kind::Webm | Kind::Mp4)
             }
-            Self::GameBackground => kind.image() || kind == Kind::Webm,
+            Self::GameBackground | Self::GameDecoration => kind.image() || kind == Kind::Webm,
             Self::Logo => kind.image(),
             Self::Icon => kind == Kind::Ico,
             Self::Music => matches!(kind, Kind::Mp3 | Kind::Wav | Kind::Ogg),
@@ -307,24 +357,12 @@ impl Profile {
                 }
             }
         }
-        for (key, item) in &mut self.layout {
-            if !LAYOUT_IDS.contains(&key.as_str())
-                || [item.x, item.y]
-                    .into_iter()
-                    .flatten()
-                    .any(|v| !(0.0..=100.0).contains(&v))
-            {
-                return Err("Недопустимое положение элемента оформления.".into());
-            }
-            if matches!(key.as_str(), "play" | "settings") {
-                item.hidden = None;
-            }
-        }
-        self.layout
-            .retain(|_, item| item.x.is_some() || item.y.is_some() || item.hidden.is_some());
+        normalize_layout(&mut self.layout, LAYOUT_IDS, |key| !matches!(key, "play" | "settings"))?;
+        normalize_layout(&mut self.game_menu_layout, GAME_MENU_LAYOUT_IDS, |_| false)?;
+        normalize_layout(&mut self.game_loading_layout, GAME_LOADING_LAYOUT_IDS, |_| false)?;
         for (slot, key) in &self.assets {
             let slot = Slot::parse(slot)
-                .filter(|slot| !matches!(slot, Slot::Decoration))
+                .filter(|slot| !matches!(slot, Slot::Decoration | Slot::GameDecoration))
                 .ok_or("Неизвестное назначение файла оформления.")?;
             Self::validate_key(slot, key)?;
         }
@@ -342,16 +380,23 @@ impl Profile {
         }
         self.background_filters
             .retain(|_, filter| !filter.is_default());
-        if self.decorations.len() > 8 {
-            return Err("В оформлении может быть до восьми украшений.".into());
-        }
-        for item in &self.decorations {
-            Self::validate_key(Slot::Decoration, &item.asset)?;
-            if !(0.0..=100.0).contains(&item.x)
-                || !(0.0..=100.0).contains(&item.y)
-                || !(5.0..=90.0).contains(&item.width)
-            {
-                return Err("Недопустимые размеры или положение украшения.".into());
+        for (items, slot) in [
+            (&self.decorations, Slot::Decoration),
+            (&self.game_menu_decorations, Slot::GameDecoration),
+            (&self.game_loading_decorations, Slot::GameDecoration),
+        ] {
+            if items.len() > 8 {
+                return Err("На одном экране может быть до восьми украшений.".into());
+            }
+            for item in items {
+                Self::validate_key(slot, &item.asset)?;
+                if !(0.0..=100.0).contains(&item.x)
+                    || !(0.0..=100.0).contains(&item.y)
+                    || !(5.0..=90.0).contains(&item.width)
+                    || item.height.is_some_and(|height| !(5.0..=90.0).contains(&height))
+                {
+                    return Err("Недопустимые размеры или положение украшения.".into());
+                }
             }
         }
         Ok(self)
@@ -369,7 +414,12 @@ impl Profile {
         self.assets
             .values()
             .map(String::as_str)
-            .chain(self.decorations.iter().map(|item| item.asset.as_str()))
+            .chain(
+                [&self.decorations, &self.game_menu_decorations, &self.game_loading_decorations]
+                    .into_iter()
+                    .flatten()
+                    .map(|item| item.asset.as_str()),
+            )
             .collect()
     }
 }
@@ -614,7 +664,13 @@ impl Store {
         if !profile.assets.contains_key("gameLoadingMusic") {
             profile.game_loading_volume = None;
         }
-        profile.decorations.retain(|item| files.contains_key(&item.asset));
+        for items in [
+            &mut profile.decorations,
+            &mut profile.game_menu_decorations,
+            &mut profile.game_loading_decorations,
+        ] {
+            items.retain(|item| files.contains_key(&item.asset));
+        }
         Ok((profile, GameMedia(files)))
     }
 
@@ -1824,8 +1880,8 @@ mod tests {
             "play".into(),
             Layout {
                 x: Some(42.0),
-                y: None,
                 hidden: Some(true),
+                ..Layout::default()
             },
         );
         profile.decorations.push(Decoration {
@@ -1833,6 +1889,7 @@ mod tests {
             x: 10.0,
             y: 20.0,
             width: 15.0,
+            height: None,
         });
         let profile = store.save(profile, &mut cache).unwrap();
         assert_eq!(profile.accent.as_deref(), Some("#a0b1c2"));
@@ -1861,6 +1918,50 @@ mod tests {
     }
 
     #[test]
+    fn game_screens_round_trip_independent_geometry_and_deduplicate_media() {
+        let (source, store, mut cache) = isolated();
+        let asset = store
+            .pick(
+                "gameDecoration",
+                &fixture("../game-ui/source/html/panopticon/intro.webm"),
+                &mut cache,
+            )
+            .unwrap();
+        let decoration = Decoration { asset: asset.clone(), x: 27.0, y: 62.0, width: 23.0, height: Some(14.0) };
+        let profile = Profile {
+            assets: BTreeMap::from([("gameMenuBackground".into(), asset.clone())]),
+            game_menu_layout: BTreeMap::from([(
+                "logo".into(),
+                Layout { x: Some(30.0), scale_x: Some(1.25), scale_y: Some(0.75), ..Layout::default() },
+            )]),
+            game_loading_layout: BTreeMap::from([(
+                "progress".into(),
+                Layout { y: Some(80.0), scale_y: Some(1.5), ..Layout::default() },
+            )]),
+            game_menu_decorations: vec![Decoration { height: None, ..decoration.clone() }],
+            game_loading_decorations: vec![decoration],
+            ..Profile::default()
+        };
+        assert_eq!(profile.keys(), BTreeSet::from([asset.as_str()]));
+        assert_eq!(store.save(profile.clone(), &mut cache).unwrap(), profile);
+        assert_eq!(store.load(&mut cache).unwrap(), profile);
+        let path = source.path().join("game-screens.pthubtheme");
+        store.export(profile.clone(), &path, &mut cache).unwrap();
+        let (_destination, destination, mut other_cache) = isolated();
+        assert_eq!(destination.import(&path, &mut other_cache).unwrap(), profile);
+        assert_eq!(destination.entries().unwrap().len(), 1);
+        let mut invalid = profile.clone();
+        invalid.game_loading_layout.get_mut("progress").unwrap().scale_y = Some(3.1);
+        assert!(invalid.normalize().is_err());
+        let mut invalid = profile.clone();
+        invalid.game_loading_decorations[0].height = Some(2.0);
+        assert!(invalid.normalize().is_err());
+        let mut invalid = profile;
+        invalid.game_menu_decorations[0].asset = format!("{}.mp4", "0".repeat(64));
+        assert!(invalid.normalize().is_err());
+    }
+
+    #[test]
     fn replacing_and_discarding_drafts_removes_only_unreferenced_media() {
         let (_directory, store, mut cache) = isolated();
         let active_key = store
@@ -1885,6 +1986,7 @@ mod tests {
                 x: 10.0,
                 y: 20.0,
                 width: 15.0,
+                height: None,
             }],
             ..Profile::default()
         };

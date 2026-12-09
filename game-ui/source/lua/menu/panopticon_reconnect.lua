@@ -5,7 +5,7 @@ local ACTIVE_CONFIRMATION = 1.5
 local OFFLINE_CONFIRMATION = 0.75
 local RETRY_GRACE = 2
 
-function Reconnect.New(validAddress, time)
+function Reconnect.New(validAddress, time, onJoined)
     local active, joinedAt, offlineAt, pending, ignoredAddress
     local retry
     local state = {}
@@ -41,9 +41,10 @@ function Reconnect.New(validAddress, time)
             joinedAt = joinedAt or now
             active.name = server.name or active.name
             active.project = server.project or active.project
-            if now - joinedAt >= ACTIVE_CONFIRMATION then
+            if not active.confirmed and now - joinedAt >= ACTIVE_CONFIRMATION then
                 active.confirmed = true
                 retry = nil
+                if onJoined then onJoined(server) end
             end
             return nil
         end

@@ -5,12 +5,16 @@ local hub = stMenu
 if hub.PanopticonReady then hub.Ready() return end
 local directory = include("menu/panopticon_directory.lua")
 local favorites = include("menu/panopticon_favorites.lua")
+local recent = include("menu/panopticon_recent.lua")
 local native = directory.Native
 local selection = {project = "panopticon", region = "cis", category = "lobby"}
 if file.Read("panopticon_hub_region.txt", "DATA") == "eu" then
     selection.project, selection.region = "shinri", "global"
 end
-local categoryCodes = {lobby = "l", game = "f", story = "g", test = "t", media = "m", favorite = "favorite"}
+local categoryCodes = {
+    lobby = "l", game = "f", fast_game = "f", story = "g", test = "t", media = "m",
+    favorite = "favorite", recent = "recent",
+}
 local rendererCategories = {game = "fast_game", story = "game"}
 local serversByAddress = {}
 local connectedProjects = {}
@@ -79,13 +83,16 @@ local function settingsError(message)
     call("PTHubSettingsNotice", message)
 end
 local function validAddress(value)
-    if not isstring(value) then return false end
+    if not isstring(value) or #value > 21 then return false end
     local a, b, c, d, port = value:match("^(%d+)%.(%d+)%.(%d+)%.(%d+):(%d+)$")
     a, b, c, d, port = tonumber(a), tonumber(b), tonumber(c), tonumber(d), tonumber(port)
     if not port or not a or not b or not c or not d or a > 255 or b > 255 or c > 255 or d > 255 or port < 1 or port > 65535 then return false end
-    return not (a == 0 or a == 10 or a == 127 or a >= 224 or a == 169 and b == 254 or a == 172 and b >= 16 and b <= 31 or a == 192 and b == 168 or a == 100 and b >= 64 and b <= 127)
+    return value == string.format("%d.%d.%d.%d:%d", a, b, c, d, port)
+        and not (a == 0 or a == 10 or a == 127 or a >= 224 or a == 169 and b == 254
+            or a == 172 and b >= 16 and b <= 31 or a == 192 and b == 168 or a == 100 and b >= 64 and b <= 127)
 end
-local reconnect = include("menu/panopticon_reconnect.lua").New(validAddress, SysTime)
+recent.Init(validAddress)
+local reconnect = include("menu/panopticon_reconnect.lua").New(validAddress, SysTime, recent.Record)
 local function categories(project, region)
     return directory.Categories[project == "panopticon" and "panopticon" or region]
 end
@@ -102,12 +109,16 @@ local function showSelection(status)
         categories = tabs, status = status
     })
 end
+local function scanStatus()
+    return selection.project == "panopticon" and selection.region == "global"
+        and selection.category ~= "recent" and "noGlobal" or "loading"
+end
 function hub.SelectDirectory(project, region, category)
     if project ~= "panopticon" and project ~= "shinri" then return end
     if region == "eu" then region = "global" end
     if region ~= "cis" and region ~= "global" then return end
     if project ~= selection.project then
-        if category ~= "favorite" then category = "lobby" end
+        if category ~= "favorite" and category ~= "recent" then category = "lobby" end
         if project == "panopticon" then region = "cis" end
     end
     local available = categories(project, region)
@@ -117,7 +128,7 @@ function hub.SelectDirectory(project, region, category)
     scan = scan + 1
     revision = revision + 1
     serversByAddress = {}
-    showSelection(project == "panopticon" and region == "global" and "noGlobal" or "loading")
+    showSelection(scanStatus())
     call("PTHubRefresh")
 end
 function hub.ScanServers(token, requestId)
@@ -132,20 +143,23 @@ function hub.ScanServers(token, requestId)
         serversByAddress = {}
         for _, server in ipairs(servers) do
             if validAddress(server.address) then
-                server.project = selection.project
+                server.project = server.project or selection.project
+                if category ~= "recent" then server.region = selection.region end
                 serversByAddress[server.address] = server
                 call("AddServer", token, requestId, server.ping or 0, server.name, "", server.map or "",
                     server.players or "—", server.maxplayers or "—", 0, server.password == true, 0, server.address, "",
                     "0", false, tostring(VERSION), serverlist.IsServerFavorite(server.address), "", categoryCode,
-                    server.connectable ~= false, server.online == false)
+                    server.connectable ~= false, server.online == false, server.visited or 0)
             end
         end
         showSelection(status)
         call("FinishedServers", token)
     end
-    showSelection(selection.project == "panopticon" and selection.region == "global" and "noGlobal" or "loading")
+    showSelection(scanStatus())
     if category == "favorite" then
         favorites.Get(directory, selection.project, selection.region, complete, active)
+    elseif category == "recent" then
+        recent.Get(directory, complete, active)
     else
         directory.GetServers(selection.project, selection.region, category, complete, active)
     end
@@ -156,7 +170,8 @@ function hub.SetServerFavorite(address, enabled)
     if not row or not validAddress(address) or not isbool(enabled) then return end
     if enabled then
         serverlist.AddServerToFavorites(address)
-        favorites.Remember(selection.project, selection.region, row)
+        local region = row.project == "panopticon" and "cis" or row.region
+        if region then favorites.Remember(row.project, region, row) end
     else
         serverlist.RemoveServerFromFavorites(address)
         favorites.Forget(address)
@@ -194,9 +209,12 @@ local function updateCurrentServer(inGame, force)
 
     if not currentServer or currentServer.address ~= address then
         local row = serversByAddress[address]
-        currentServer = {address = address, name = row and row.name,
-            project = connectedProjects[address] or row and row.project,
-            online = row and tonumber(row.players), maxPlayers = row and tonumber(row.maxplayers)}
+        local previousProject, previousRegion = recent.Scope(address)
+        currentServer = {address = address, name = row and row.name, map = row and row.map,
+            project = connectedProjects[address] or row and row.project or previousProject,
+            region = row and row.region or previousRegion,
+            online = row and tonumber(row.players), maxPlayers = row and tonumber(row.maxplayers),
+            password = row and row.password}
         lastPing = nil
         force = true
     end
@@ -207,10 +225,12 @@ local function updateCurrentServer(inGame, force)
     if lastPing and now - lastPing < 15 then return end
     lastPing = now
     local request = currentServer
-    serverlist.PingServer(address, function(_, name, _, _, players, maxPlayers)
+    serverlist.PingServer(address, function(_, name, _, map, players, maxPlayers, _, password)
         local active, loading = gameState()
         if not name or not active or loading or currentServer ~= request or currentAddress() ~= address then return end
-        request.name, request.online, request.maxPlayers = name, tonumber(players), tonumber(maxPlayers)
+        request.name, request.map = name, map
+        request.online, request.maxPlayers, request.password = tonumber(players), tonumber(maxPlayers), password
+        recent.Update(request)
         call("PTHubCurrentServer", request)
     end)
 end

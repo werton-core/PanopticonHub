@@ -42,7 +42,10 @@
     right: auto !important;
     bottom: auto !important;
     transform: none !important;
+    transform-origin: top left;
 }
+
+.hub .pt-design-scaled { scale: var(--pt-design-scale-x, 1) var(--pt-design-scale-y, 1); }
 
 .hub .social.pt-design-layout-shown { display: flex; }
 .hub .promo.pt-design-layout-shown { display: block; }
@@ -89,12 +92,12 @@
 
     & :is(.st-block__head, .st-dd__opt.on, .st-dd__chk, .st-volume__value,
           .st-toast__title, .pt-workshop-extra, .chk-row a,
-          .pt-design-game-list, .pt-design-game-actions) {
+          .pt-design-game-list, .pt-design-game-control) {
         color: var(--st-gold2);
     }
 
     & :is(.pt-design-game-list, .pt-design-game-tabs > div, .pt-design-game-server,
-          .pt-design-game-menu b, .pt-design-game-actions span, .pt-design-game-music) {
+          .pt-design-game-menu b, .pt-design-game-control, .pt-design-game-music, .pt-design-game-reconnect) {
         border-color: color-mix(in srgb, var(--st-gold) 35%, transparent);
     }
 
@@ -167,6 +170,15 @@
     object-fit: contain;
 }
 
+.pt-design-decoration.is-stretched > * {
+    height: 100%;
+    max-height: none;
+    object-fit: fill;
+}
+
+.pt-design-stage:not([data-screen="hub"]) .pt-design-decoration,
+.pt-design-stage:not([data-screen="hub"]) .pt-design-decoration > * { max-height: none; }
+
 .pt-design {
     --pt-line: #ffffff12;
     --pt-design-vertical-margin: 60px;
@@ -233,8 +245,7 @@
 }
 
 .pt-design-tool:hover,
-.pt-design-screen:hover,
-.pt-design-layout-select:hover {
+.pt-design-screen:hover {
     color: var(--st-w);
     background: var(--st-btn2-h);
 }
@@ -377,6 +388,7 @@
     background: #13100eeb;
     font: 700 clamp(6px, .77vw, 10px) var(--st-font);
     white-space: nowrap;
+    transform-origin: top left;
 }
 
 .pt-design-part[hidden] { display: none; }
@@ -419,77 +431,120 @@
 .pt-design-preview-brush svg { width: 11px; height: 11px; }
 
 .pt-design-part.is-editable,
+.pt-design-game-part.is-editable,
 .pt-design-decoration.is-editable {
     pointer-events: auto;
     cursor: grab;
     touch-action: none;
 }
 
-.pt-design-decoration.is-editable { min-height: 16px; }
-.pt-design-decoration.is-editable > * { max-height: min(25vw, 250px); }
-
 .pt-design-part.is-editable:active,
+.pt-design-game-part.is-editable:active,
 .pt-design-decoration.is-editable:active { cursor: grabbing; }
 
 .pt-design-decoration.is-selected,
 .pt-design-decoration.is-editable:focus-visible,
 .pt-design-part.is-selected,
-.pt-design-part.is-editable:focus-visible {
+.pt-design-part.is-editable:focus-visible,
+.pt-design-game-part.is-selected,
+.pt-design-game-part.is-editable:focus-visible {
     z-index: 1;
     outline: 1px solid var(--st-gold);
-    outline-offset: 2px;
+    outline-offset: -1px;
+    box-shadow: inset 0 0 0 2px #000b;
+}
+
+.pt-design-game-part {
+    position: absolute;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-size: clamp(7px, .85vw, 11px);
+    transform-origin: center;
+    translate: var(--pt-game-anchor-x, 0px);
 }
 
 .pt-design-game-logo {
-    position: absolute;
-    width: 24%;
-    height: 23%;
-    top: 6%;
-    left: 38%;
+    top: 0;
+    width: 39.17%;
+    height: 36.67%;
 }
 
 .pt-design-stage[data-screen="menu"] .pt-design-game-logo {
-    left: 3%;
-    top: 7%;
-    width: 20%;
+    left: -7.66%;
+}
+
+.pt-design-stage[data-screen="menu"] .pt-design-game-logo.is-custom {
+    left: 2.08%;
+    width: 28.54%;
     height: 20%;
+}
+
+.pt-design-stage[data-screen="loading"] .pt-design-game-logo {
+    --pt-game-anchor-x: -50%;
+    left: 50%;
+}
+
+.pt-design-stage[data-screen="loading"] .pt-design-game-logo.is-custom {
+    top: 6.3%;
+    width: 27.1%;
+    height: 17.4%;
 }
 
 .pt-design-game-menu,
 .pt-design-game-list,
-.pt-design-game-actions,
-.pt-design-game-music,
-.pt-design-game-target {
+.pt-design-game-music {
     position: absolute;
     font-size: clamp(7px, .85vw, 11px);
 }
 
 .pt-design-game-menu {
+    --pt-game-anchor-x: -50%;
     display: grid;
-    gap: 5px;
-    bottom: 9%;
+    gap: 3px;
+    bottom: 8.35%;
     left: 50%;
-    transform: translateX(-50%);
     text-align: center;
     color: var(--st-gold2);
 }
 
 .pt-design-game-menu b,
-.pt-design-game-actions span,
+.pt-design-game-control,
+.pt-design-game-reconnect,
 .pt-design-game-music {
     border: 1px solid #ffffff22;
     border-radius: 5px;
     background: #15110fe5;
 }
 
-.pt-design-game-menu b { padding: 6px 11px; }
-.pt-design-game-actions {
-    display: grid;
-    gap: 4px;
-    right: 2%;
-    bottom: 8%;
+.pt-design-game-menu b { padding: 4px 11px; }
+
+.pt-design-game-reconnect {
+    --pt-game-anchor-x: -50%;
+    bottom: 2%;
+    left: 50%;
+    padding: 2px 6px;
+    color: var(--st-gold2);
 }
-.pt-design-game-actions span,
+
+.pt-design-game-control {
+    display: grid;
+    right: 2.08%;
+    bottom: 7.4%;
+    width: 4.27%;
+    min-width: 13px;
+    height: 6.67%;
+    min-height: 10px;
+    place-items: center;
+}
+
+.pt-design-game-control[data-part="settings"] { bottom: 23.7%; }
+.pt-design-game-control[data-part="support"] { bottom: 15.55%; }
+.pt-design-game-control[data-part="language"] { right: auto; left: 2.08%; }
+
 .pt-design-game-music {
     display: grid;
     min-width: 21px;
@@ -553,23 +608,31 @@
     background: linear-gradient(90deg, var(--st-gold) 24%, #ffffff26 24%);
 }
 
-.pt-design-game-target {
-    bottom: 29%;
-    left: 6%;
+.pt-design-game-tip {
+    top: 65.7%;
+    left: 4.17%;
+    display: grid;
+    width: 61.67%;
+    gap: 3px;
+    text-align: left;
+}
+
+.pt-design-game-tip strong { color: var(--st-gold2); }
+
+.pt-design-game-status {
+    top: 85.55%;
+    left: 4.17%;
+    display: flex;
+    width: 91.66%;
+    justify-content: space-between;
 }
 
 .pt-design-game-progress {
-    position: absolute;
-    bottom: 8%;
-    left: 6%;
-    right: 6%;
-    font-size: clamp(7px, .85vw, 11px);
-}
-
-.pt-design-game-progress i {
-    display: block;
-    height: 4px;
-    margin-top: 6px;
+    top: 91.2%;
+    left: 4.17%;
+    width: 91.66%;
+    min-height: 4px;
+    height: 1.4%;
     border-radius: 5px;
     background: linear-gradient(90deg, var(--st-gold) 70%, #ffffff2b 70%);
 }
@@ -803,13 +866,36 @@
     background: none;
 }
 
-.pt-design-layout-select[aria-pressed="true"] {
+.pt-design-layout-row:has(.pt-design-layout-select:hover) { background: var(--st-btn2-h); }
+.pt-design-layout-select:hover { color: var(--st-w); }
+
+.pt-design-layout-row:has(.pt-design-layout-select[aria-pressed="true"]) {
     background: var(--st-gd);
+    border-color: var(--st-brg);
+}
+
+.pt-design-layout-select[aria-pressed="true"] {
+    background: transparent;
     color: var(--st-gold2);
 }
 
 .pt-design-position-heading { justify-content: space-between; }
-.pt-design-coordinates { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.pt-design-coordinates { display: grid; gap: 5px; margin-top: 7px; }
+
+.pt-design-coordinate {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 65px;
+    gap: 8px;
+    align-items: center;
+    color: var(--st-off);
+    font-size: 11.5px;
+}
+
+.pt-design-coordinate .st-volume__range { width: 100%; min-width: 0; }
+.pt-design .pt-design-coordinate-value { height: 31px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.pt-design-coordinate input:disabled { opacity: .48; }
+.pt-design-size-heading { margin-top: 12px; }
+.pt-design-proportion { display: flex; align-items: center; gap: 7px; color: var(--st-off); font-size: 11px; }
 .pt-design-decor-choices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .pt-design-decor-choice { padding: 0; }
 .pt-design-decor-choice[aria-pressed="true"] { border-color: var(--st-gold); }
@@ -848,6 +934,7 @@
 
 @media (max-width: 860px) {
     .pt-design-area { grid-template-columns: minmax(0, 1.15fr) minmax(245px, 1fr); gap: 14px; }
+    .pt-design-coordinate { gap: 5px; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) 54px; }
 }
 
 @media (min-width: 701px) and (min-height: 580px) {

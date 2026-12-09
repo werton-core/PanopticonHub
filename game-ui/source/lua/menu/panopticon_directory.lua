@@ -1,9 +1,9 @@
 local Directory = {}
 
 Directory.Categories = {
-    panopticon = {"lobby", "game", "favorite"},
-    cis = {"lobby", "story", "game", "media", "other", "test", "favorite"},
-    global = {"lobby", "story", "game", "media", "other", "test", "favorite"},
+    panopticon = {"lobby", "fast_game", "game", "recent", "favorite"},
+    cis = {"lobby", "game", "story", "media", "other", "test", "recent", "favorite"},
+    global = {"lobby", "game", "story", "media", "other", "test", "recent", "favorite"},
 }
 
 if not PanopticonNative then
@@ -51,14 +51,29 @@ local function pingAddresses(addresses, callback, active)
     end
 end
 
+local snapshots = {}
+
 local function fetchRegion(url, callback)
     if not http or not http.Fetch then callback() return end
-    local finished = false
+    local snapshot = snapshots[url]
+    if snapshot then
+        if snapshot.listeners then
+            snapshot.listeners[#snapshot.listeners + 1] = callback
+            return
+        elseif SysTime() - snapshot.fetchedAt < 12 then
+            callback(snapshot.groups)
+            return
+        end
+    end
+    snapshot = {listeners = {callback}}
+    snapshots[url] = snapshot
     local function finish(body)
-        if finished then return end
-        finished = true
+        local listeners = snapshot.listeners
+        if not listeners then return end
         local result = body and Directory.Native.DirectoryResponse(body)
-        callback(result and util.JSONToTable(result))
+        snapshot.groups = result and util.JSONToTable(result)
+        snapshot.listeners, snapshot.fetchedAt = nil, SysTime()
+        for _, notify in ipairs(listeners) do notify(snapshot.groups) end
     end
     timer.Simple(2.5, finish)
     http.Fetch(url, function(body, _, _, status)
@@ -66,8 +81,45 @@ local function fetchRegion(url, callback)
     end, function() finish() end, {Accept = "application/json"})
 end
 
-Directory.FetchRegion = fetchRegion
+function Directory.FetchCatalog(plan, region, callback, active)
+    if not plan.url then callback() return end
+    fetchRegion(plan.url, function(groups)
+        if active and not active() then return end
+        if groups or not plan.fallbackUrl then callback(groups) return end
+        fetchRegion(plan.fallbackUrl, function(mirror)
+            if active and not active() then return end
+            callback(mirror and mirror.shinri and mirror.shinri[region])
+        end)
+    end)
+end
+
 Directory.PingAddresses = pingAddresses
+
+-- Имя задаёт runner Panopticon. Оно также отличает запуск матча во время обновления публичного списка.
+local function isQuickGame(row)
+    return row.name:sub(1, #"PT - Быстрая игра ") == "PT - Быстрая игра "
+end
+
+local function panopticonGames(plan, category, groups, callback, active)
+    local quick = groups and groups.fast_game
+    if quick and category == "fast_game" then
+        callback(quick, #quick > 0 and "ready" or "empty")
+        return
+    end
+    local excluded, pending = {}, {}
+    for _, row in ipairs(quick or {}) do excluded[row.address] = true end
+    for _, address in ipairs(plan.addresses) do
+        if not excluded[address] then pending[#pending + 1] = address end
+    end
+    if #pending == 0 then callback({}, "empty") return end
+    pingAddresses(pending, function(replies, status)
+        local result = {}
+        for _, row in ipairs(replies) do
+            if isQuickGame(row) == (category == "fast_game") then result[#result + 1] = row end
+        end
+        callback(result, #result > 0 and "ready" or (quick or status == "ready") and "empty" or status)
+    end, active)
+end
 
 function Directory.GetServers(project, region, category, callback, active)
     if project == "panopticon" and region == "global" then
@@ -79,6 +131,10 @@ function Directory.GetServers(project, region, category, callback, active)
     if not plan then callback({}, "unavailable") return end
     local function resolve(groups)
         if active and not active() then return end
+        if project == "panopticon" and (category == "game" or category == "fast_game") then
+            panopticonGames(plan, category, groups, callback, active)
+            return
+        end
         local rows = groups and groups[category]
         if type(rows) == "table" then
             callback(rows, #rows > 0 and "ready" or "empty")
@@ -86,7 +142,7 @@ function Directory.GetServers(project, region, category, callback, active)
             pingAddresses(plan.addresses, callback, active)
         end
     end
-    if plan.url then fetchRegion(plan.url, resolve) else resolve() end
+    Directory.FetchCatalog(plan, region, resolve, active)
 end
 
 return Directory

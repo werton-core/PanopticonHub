@@ -70,6 +70,7 @@ fn main() {
         "lua/menu/panopticon_identity.lua",
         "lua/menu/panopticon_directory.lua",
         "lua/menu/panopticon_favorites.lua",
+        "lua/menu/panopticon_recent.lua",
         "lua/menu/panopticon_reconnect.lua",
         "lua/menu/panopticon_loading_policy.lua",
         "html/panopticon/entry.js",
