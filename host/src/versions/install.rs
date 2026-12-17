@@ -1,4 +1,5 @@
 use super::{
+    chunks,
     inventory::{self, Item},
     steam_download as steam, Release, PINNED,
 };
@@ -53,13 +54,9 @@ pub fn installed(dir: &Path, release: Release) -> bool {
 
 pub fn ready(dir: &Path, release: Release) -> Result<(), String> {
     if !installed(dir, release)
-        || APP_ID.iter().any(|name| {
-            ordinary(dir, name)
-                .ok()
-                .and_then(|path| fs::read(path).ok())
-                .as_deref()
-                != Some(b"4000\n")
-        })
+        || APP_ID
+            .iter()
+            .any(|name| !ordinary(dir, name).is_ok_and(|path| valid_appid(&path)))
     {
         return Err("Откройте «Версия игры» и повторите проверку сборки.".into());
     }
@@ -129,6 +126,15 @@ fn create_archive(path: &Path) -> Result<Archive, String> {
     })
 }
 
+// Неполное чтение необязательного источника не прерывает установку.
+// Размер и хеш обязательны, ошибки записи на диск передаются наверх.
+struct Source<T>(T);
+impl<T: Read> Read for Source<T> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        Ok(self.0.read(buf).unwrap_or(0))
+    }
+}
+
 fn from_archive(archive: &mut Archive, item: &Item, target: &Path) -> Result<bool, String> {
     let Some(indices) = archive.index.get(&item.path.to_ascii_lowercase()) else {
         return Ok(false);
@@ -139,14 +145,6 @@ fn from_archive(archive: &mut Archive, item: &Item, target: &Path) -> Result<boo
         };
         if !entry.is_file() || entry.size() != item.size || entry.is_symlink() {
             continue;
-        }
-        // Повреждение элемента равносильно неполному входному файлу.
-        // Размер и хеш обязательны, ошибки записи на диск передаются наверх.
-        struct Source<T>(T);
-        impl<T: Read> Read for Source<T> {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                Ok(self.0.read(buf).unwrap_or(0))
-            }
         }
         if copy_stream(item, Source(entry), target)? {
             return Ok(true);
@@ -177,10 +175,28 @@ fn same_volume(a: &Path, b: &Path) -> bool {
     }
 }
 
+// Steam может ещё писать в депо. Не запрещаем запись/переименование,
+// не делаем жёстких ссылок и проверяем фактически скопированные байты.
+fn copy_available(item: &Item, source: &Path, target: &Path) -> Result<bool, String> {
+    let Ok(input) = File::open(source) else {
+        return Ok(false);
+    };
+    if !input
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == item.size)
+    {
+        return Ok(false);
+    }
+    copy_stream(item, Source(input), target)
+}
+
 // Только файлы из проверенной установки Steam разрешено связывать.
 // На другом диске и для изменяемых файлов создаём независимую копию.
 fn import(item: &Item, root: &Path, target: &Path, link: bool) -> Result<Option<bool>, String> {
     let source = ordinary(root, &item.path)?;
+    if !link {
+        return Ok(copy_available(item, &source, target)?.then_some(false));
+    }
     let Ok(input) = OpenOptions::new().read(true).share_mode(1).open(&source) else {
         return Ok(None);
     };
@@ -188,7 +204,7 @@ fn import(item: &Item, root: &Path, target: &Path, link: bool) -> Result<Option<
     if !meta.is_file() || meta.len() != item.size {
         return Ok(None);
     }
-    if link && item.shareable() && same_volume(&source, target) && !target.exists() {
+    if item.shareable() && same_volume(&source, target) && !target.exists() {
         if !item.verify(&input)? {
             return Ok(None);
         }
@@ -209,10 +225,22 @@ fn stamp(path: &Path, item: &Item) -> Option<u64> {
     Some(meta.last_write_time())
 }
 
+fn valid_appid(path: &Path) -> bool {
+    // При выходе Garry’s Mod дописывает завершающий нулевой байт.
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(9).read_to_end(&mut bytes))
+        .is_ok()
+        && matches!(
+            bytes.as_slice(),
+            b"4000" | b"4000\n" | b"4000\r\n" | b"4000\n\0" | b"4000\r\n\0"
+        )
+}
+
 fn ensure_appid(dir: &Path) -> Result<(), String> {
     for name in APP_ID {
         let path = ordinary(dir, name)?;
-        if fs::read(&path).ok().as_deref() == Some(b"4000\n") {
+        if valid_appid(&path) {
             continue;
         }
         let mut file = NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -228,7 +256,6 @@ pub struct Installation<'a> {
     pub release: Release,
     pub source: Option<&'a Path>,
     pub previous: Option<&'a Path>,
-    pub can_import_depots: bool,
     pub cancel: &'a AtomicBool,
     pub notify: &'a mut dyn FnMut(Value),
 }
@@ -285,24 +312,30 @@ impl Installation<'_> {
             "gmod_win64.exe"
         };
         (self.notify)(json!({"phase":"manifest","depot":depot}));
-        let mut files = None;
-        steam::download(
+        let download = steam::download(
             steam_root,
             depot,
             id,
             &[name],
             self.cancel,
             || {},
-            |_| {
-                files = load()?;
-                Ok(())
-            },
-        )?;
-        files
-            .ok_or_else(|| format!("Steam не сохранил нужный манифест {depot}. Повторите попытку."))
+            |_| Ok(()),
+        );
+        self.check()?;
+        if let Some(items) = load()? {
+            return Ok(items);
+        }
+        download?;
+        Err(format!(
+            "Steam не сохранил нужный манифест {depot}. Повторите попытку."
+        ))
     }
 
-    pub fn run(mut self, full: bool) -> Result<Value, String> {
+    pub fn run(
+        mut self,
+        full: bool,
+        mut before_repair: Option<impl FnOnce() -> Result<(), String>>,
+    ) -> Result<Value, String> {
         self.check()?;
         let dir = self.root;
         let release = self.release;
@@ -313,6 +346,9 @@ impl Installation<'_> {
                 return Err("В выбранной папке находится другая сборка.".into());
             }
         } else {
+            if let Some(authorize) = before_repair.take() {
+                authorize()?;
+            }
             if dir.exists()
                 && fs::read_dir(dir)
                     .map_err(|e| e.to_string())?
@@ -353,14 +389,15 @@ impl Installation<'_> {
         if let Some(previous) = self.previous {
             sources.push(previous.to_owned());
         }
-        if self.can_import_depots && content.is_dir() {
+        if content.is_dir() {
             sources.push(content.clone());
         }
-        let selected_zip = archive.is_some();
-        // ZIP пользователя может содержать только один из двух депо.
-        if archive.is_none() && release == PINNED && content.with_extension("zip").is_file() {
-            archive = create_archive(&content.with_extension("zip")).ok();
-        }
+        // В выбранном ZIP и в архиве Steam могут быть разные депо.
+        let zip_path = content.with_extension("zip");
+        let mut other_zip =
+            (release == PINNED && self.source != Some(zip_path.as_path()) && zip_path.is_file())
+                .then(|| create_archive(&zip_path).ok())
+                .flatten();
         let mut source_roots = BTreeMap::new();
         for depot in inventory::DEPOTS {
             let mut candidates = Vec::new();
@@ -403,12 +440,15 @@ impl Installation<'_> {
                     continue;
                 }
             }
+            if let Some(authorize) = before_repair.take() {
+                authorize()?;
+            }
             let mut found = if item.size == 0 && copy_stream(item, std::io::empty(), &target)? {
                 Some(false)
             } else {
                 import(item, &self.stock.game_root, &target, true)?
             };
-            if found.is_none() && selected_zip {
+            if found.is_none() {
                 if let Some(zip) = archive.as_mut() {
                     if from_archive(zip, item, &target)? {
                         found = Some(false);
@@ -423,8 +463,8 @@ impl Installation<'_> {
                     }
                 }
             }
-            if found.is_none() && !selected_zip {
-                if let Some(archive) = archive.as_mut() {
+            if found.is_none() {
+                if let Some(archive) = other_zip.as_mut() {
                     if from_archive(archive, item, &target)? {
                         found = Some(false);
                     }
@@ -445,9 +485,11 @@ impl Installation<'_> {
 
         let need = files.iter().map(|item| item.size).sum::<u64>();
         require_space(dir, need)?;
-        if !files.is_empty() {
-            self.download(&files, need, &mut times)?;
-        }
+        let downloaded = if files.is_empty() {
+            0
+        } else {
+            self.download(&files, need, &mut times)?
+        };
         self.check()?;
         (self.notify)(json!({"phase":"finishing","done":total,"total":total}));
         ensure_appid(dir)?;
@@ -476,7 +518,7 @@ impl Installation<'_> {
             fs::remove_file(ordinary(dir, STAGING)?).map_err(|e| e.to_string())?;
         }
         Ok(
-            json!({"extra":extra,"reused":reused,"downloaded":need,"total":total,"files":items.len()}),
+            json!({"extra":extra,"reused":reused,"downloaded":downloaded,"total":total,"files":items.len()}),
         )
     }
 
@@ -485,33 +527,32 @@ impl Installation<'_> {
         files: &[&Item],
         total: u64,
         times: &mut BTreeMap<String, u64>,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let root = &self.stock.steam_root;
         let dest = self.root;
         let _lock = steam::lock(root)?;
         let mut done = 0;
+        let mut downloaded = 0;
+        let mut fallback = false;
         for (depot, manifest) in inventory::DEPOTS.into_iter().zip(self.release.manifests) {
             let group = files
                 .iter()
                 .copied()
                 .filter(|i| i.depot == depot)
                 .collect::<Vec<_>>();
+            if group.is_empty() {
+                continue;
+            }
+            let cache = steam::content_path(root, depot)?;
+            let group_start = done;
             let batches = steam::batches(&group)?;
             for (index, batch) in batches.iter().enumerate() {
+                if fallback {
+                    break;
+                }
                 self.check()?;
                 let names = batch.iter().map(|i| i.path.as_str()).collect::<Vec<_>>();
                 let size = batch.iter().map(|i| i.size).sum::<u64>();
-                // До проверки всей серии Steam и Hub одновременно хранят
-                // её байты. На одном томе обеим копиям нужно место.
-                if same_volume(root, dest) {
-                    require_space(dest, total.saturating_sub(done) + size)?;
-                }
-                if free_space(root).is_some_and(|n| n < size) {
-                    return Err(format!(
-                        "Временным файлам Steam нужно {} МБ на диске Steam.",
-                        size.div_ceil(1024 * 1024)
-                    ));
-                }
                 let start = Instant::now();
                 let mut progress = || {
                     (self.notify)(json!({"phase":"downloading","depot":depot,
@@ -519,32 +560,106 @@ impl Installation<'_> {
                     "elapsed":start.elapsed().as_secs()}))
                 };
                 progress();
-                steam::download(
-                    root,
-                    depot,
-                    manifest,
-                    &names,
-                    self.cancel,
-                    &mut progress,
-                    |cache| {
-                        for &item in batch {
-                            let target = ordinary(dest, &item.path)?;
-                            if import(item, cache, &target, false)?.is_none() {
-                                return Err(format!("Steam не выдал проверенный файл {} из депо {depot}. Повторите проверку или выберите другую папку с исходными файлами.",item.path));
+                // Если целая серия не помещается на диске Steam, в режиме
+                // восстановления достаточно места для небольшой партии частей.
+                let reserve = if same_volume(root, dest) {
+                    total.saturating_sub(done)
+                } else {
+                    0
+                };
+                let result = if free_space(root).is_some_and(|n| n < size + reserve) {
+                    Err(format!(
+                        "Временным файлам Steam нужно {} МБ на диске Steam.",
+                        size.div_ceil(1024 * 1024)
+                    ))
+                } else {
+                    steam::download(
+                        root,
+                        depot,
+                        manifest,
+                        &names,
+                        self.cancel,
+                        &mut progress,
+                        |cache| {
+                            if import_batch(batch, times, dest, cache, "")? != batch.len() {
+                                return Err(format!("Steam не выдал все файлы депо {depot}. Повторите проверку или выберите папку с игрой."));
                             }
-                            times.insert(
-                                item.path.clone(),
-                                stamp(&target, item).ok_or("Файл загрузки изменился.")?,
-                            );
-                        }
-                        Ok(())
-                    },
-                )?;
+                            Ok(())
+                        },
+                    )
+                };
+                if let Err(error) = result {
+                    self.check()?;
+                    if self.release != PINNED
+                        || error == "LAUNCH_CANCELLED"
+                        || error.starts_with("STEAM_NOT_RUNNING")
+                    {
+                        return Err(error);
+                    }
+                    // Никаких новых download_depot при неизвестном результате
+                    // предыдущей команды, в том числе для второго депо.
+                    fallback = true;
+                    break;
+                }
                 done += size;
+                downloaded += size;
+            }
+            if fallback {
+                self.check()?;
+                // Между первым проходом по файлам и ошибкой Steam уже мог
+                // закончить запись. Используем все достоверные результаты.
+                import_batch(&group, times, dest, &cache, "")?;
+                import_batch(&group, times, dest, &cache, ".pthub-before")?;
+                let remaining = group
+                    .iter()
+                    .copied()
+                    .filter(|i| !times.contains_key(&i.path))
+                    .collect::<Vec<_>>();
+                let left: u64 = remaining.iter().map(|i| i.size).sum();
+                done = group_start + group.iter().map(|i| i.size).sum::<u64>() - left;
+                let start = Instant::now();
+                downloaded +=
+                    chunks::repair(self.stock, dest, depot, &remaining, self.cancel, |bytes| {
+                        (self.notify)(json!({"phase":"repairing","depot":depot, "done":done+bytes,
+                        "total":total,"elapsed":start.elapsed().as_secs()}))
+                    })?;
+                for item in remaining {
+                    times.insert(
+                        item.path.clone(),
+                        stamp(&ordinary(dest, &item.path)?, item)
+                            .ok_or("Файл загрузки изменился.")?,
+                    );
+                }
+                done += left;
             }
         }
-        Ok(())
+        Ok(downloaded)
     }
+}
+
+fn import_batch(
+    batch: &[&Item],
+    times: &mut BTreeMap<String, u64>,
+    dest: &Path,
+    cache: &Path,
+    suffix: &str,
+) -> Result<usize, String> {
+    let mut found = 0;
+    for &item in batch {
+        if !times.contains_key(&item.path) {
+            let target = ordinary(dest, &item.path)?;
+            let source = ordinary(cache, &format!("{}{suffix}", item.path))?;
+            if !copy_available(item, &source, &target)? {
+                continue;
+            }
+            times.insert(
+                item.path.clone(),
+                stamp(&target, item).ok_or("Файл загрузки изменился.")?,
+            );
+        }
+        found += 1;
+    }
+    Ok(found)
 }
 
 // После успешного перехода на новую public-сборку освобождаем только
@@ -641,23 +756,28 @@ fn require_space(dir: &Path, needed: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn linked(a: &Path, b: &Path) -> bool {
+pub(super) type FileId = (u32, u32, u32, u64);
+
+pub(super) fn file_id(file: &File) -> Option<FileId> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     };
-    fn id(p: &Path) -> Option<(u32, u32, u32)> {
-        let f = File::open(p).ok()?;
-        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-        if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0 {
-            return None;
-        }
-        Some((
-            info.dwVolumeSerialNumber,
-            info.nFileIndexHigh,
-            info.nFileIndexLow,
-        ))
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return None;
     }
+    Some((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        (u64::from(info.ftCreationTime.dwHighDateTime) << 32)
+            | u64::from(info.ftCreationTime.dwLowDateTime),
+    ))
+}
+
+fn linked(a: &Path, b: &Path) -> bool {
+    let id = |p: &Path| file_id(&File::open(p).ok()?);
     id(a).is_some_and(|first| Some(first) == id(b))
 }
 
@@ -673,6 +793,21 @@ mod tests {
             size: 3,
             hash: format!("{:x}", Sha256::digest(b"abc")),
         }
+    }
+
+    #[test]
+    fn game_written_appid_survives_relaunch_and_wrong_values_are_repaired() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("bin/win64")).unwrap();
+        let game_id = root.path().join(APP_ID[0]);
+        let wrong = root.path().join(APP_ID[1]);
+        fs::write(&game_id, b"4000\n\0").unwrap();
+        fs::write(&wrong, b"4000\n\0other").unwrap();
+        assert!(valid_appid(&game_id));
+        assert!(!valid_appid(&wrong));
+        ensure_appid(root.path()).unwrap();
+        assert_eq!(fs::read(game_id).unwrap(), b"4000\n\0");
+        assert_eq!(fs::read(wrong).unwrap(), b"4000\n");
     }
 
     #[test]
@@ -748,6 +883,65 @@ mod tests {
             assert!(copy_stream(&item, &b"abc"[..], &out).unwrap());
             assert_eq!(fs::read(&path).unwrap(), b"xyz");
         }
+    }
+
+    #[test]
+    fn pending_depot_import_keeps_the_writer_and_skips_partial_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let depot = tmp.path().join("depot_4002");
+        let dest = tmp.path().join("build");
+        fs::create_dir_all(depot.join("bin")).unwrap();
+        let first = fixture("bin/a.dll");
+        let second = fixture("bin/b.dll");
+        let batch = [&first, &second];
+        let mut writer = File::create(depot.join(&first.path)).unwrap();
+        writer.write_all(b"abc").unwrap();
+        fs::write(depot.join(&second.path), b"xyz").unwrap();
+        let mut times = BTreeMap::new();
+        assert_eq!(
+            import_batch(&batch, &mut times, &dest, &depot, "").unwrap(),
+            1
+        );
+        assert_eq!(times.len(), 1);
+        assert!(!dest.join(&second.path).exists());
+        writer.write_all(b"more").unwrap();
+        fs::write(depot.join(&second.path), b"abc").unwrap();
+        assert_eq!(
+            import_batch(&batch, &mut times, &dest, &depot, "").unwrap(),
+            2
+        );
+        assert_eq!(fs::read(dest.join(&first.path)).unwrap(), b"abc");
+        assert_eq!(fs::read(dest.join(&second.path)).unwrap(), b"abc");
+        assert_eq!(fs::read(depot.join(&first.path)).unwrap(), b"abcmore");
+    }
+
+    #[test]
+    fn pending_backup_is_read_only_and_must_match_the_release() {
+        let tmp = tempfile::tempdir().unwrap();
+        let depot = tmp.path().join("depot_4002");
+        let dest = tmp.path().join("build");
+        fs::create_dir_all(depot.join("bin")).unwrap();
+        let item = fixture("bin/still-writing.dll");
+        let backup = depot.join("bin/still-writing.dll.pthub-before");
+        fs::write(depot.join(&item.path), b"ab").unwrap();
+        fs::write(&backup, b"bad").unwrap();
+        let mut times = BTreeMap::new();
+        assert_eq!(
+            import_batch(&[&item], &mut times, &dest, &depot, ".pthub-before").unwrap(),
+            0
+        );
+        fs::write(&backup, b"abc").unwrap();
+        assert_eq!(
+            import_batch(&[&item], &mut times, &dest, &depot, "").unwrap(),
+            0
+        );
+        assert_eq!(
+            import_batch(&[&item], &mut times, &dest, &depot, ".pthub-before").unwrap(),
+            1
+        );
+        assert_eq!(fs::read(dest.join(&item.path)).unwrap(), b"abc");
+        assert_eq!(fs::read(backup).unwrap(), b"abc");
+        assert_eq!(fs::read(depot.join(&item.path)).unwrap(), b"ab");
     }
 
     #[test]

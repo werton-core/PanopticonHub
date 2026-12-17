@@ -10,6 +10,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -151,7 +152,54 @@ pub fn run(op: Operation) -> Result<(), String> {
 }
 
 pub fn run_at(op: Operation, steam_root: &Path, game: &Path) -> Result<(), String> {
+    run_cancellable(op, steam_root, game, &AtomicBool::new(false))
+}
+
+const INITIALIZING: &str = "Steam ещё не готов. Проверьте, что Hub и Steam запущены от одного пользователя и Garry’s Mod доступен в библиотеке.";
+const OFFLINE: &str = "Нет связи с серверами Steam. Проверьте подключение и повторите попытку.";
+const ACCESS_PENDING: &str = "Steam не подтвердил доступ к Garry’s Mod. Проверьте, что игра доступна в библиотеке текущего аккаунта.";
+
+// BLoggedOn сообщает о соединении с серверами, а не о праве на игру.
+// Локальные операции доступны с подтверждённым Steam доступом и без сети.
+fn access(authorized: bool, connected: bool, needs_network: bool) -> Result<(), &'static str> {
+    if authorized && (connected || !needs_network) {
+        Ok(())
+    } else if !connected {
+        Err(OFFLINE)
+    } else {
+        Err(ACCESS_PENDING)
+    }
+}
+
+fn wait_for_steam(
+    cancel: &AtomicBool,
+    mut probe: impl FnMut() -> Result<(), &'static str>,
+    mut pause: impl FnMut(Duration),
+) -> Result<(), String> {
+    // Быстрый путь не ждёт ни одного тика. При старте клиента или
+    // переподключении даём Steam до пяти секунд на актуализацию состояния.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut retries = 20;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err("LAUNCH_CANCELLED".into());
+        }
+        match probe() {
+            Ok(()) => return Ok(()),
+            Err(message) if retries == 0 || Instant::now() >= deadline => return Err(message.into()),
+            Err(_) => pause(Duration::from_millis(250)),
+        }
+        retries -= 1;
+    }
+}
+
+pub fn run_cancellable(
+    op: Operation, steam_root: &Path, game: &Path, cancel: &AtomicBool,
+) -> Result<(), String> {
     let root = steam::inspect_source(steam_root, game)?.game_root;
+    if !crate::game_profile::steam_running(steam_root)? {
+        return Err("STEAM_NOT_RUNNING: откройте Steam и войдите в свой аккаунт.".into());
+    }
     let check = op == Operation::Verify;
     let collections: Collections = serde_json::from_str(include_str!("../assets/workshop.json"))
         .map_err(|error| error.to_string())?;
@@ -164,30 +212,30 @@ pub fn run_at(op: Operation, steam_root: &Path, game: &Path) -> Result<(), Strin
         let init = sym::<unsafe extern "C" fn(*mut c_char) -> i32>(&lib, b"SteamAPI_InitFlat")?;
         let shutdown = sym::<unsafe extern "C" fn()>(&lib, b"SteamAPI_Shutdown")?;
         let pump = sym::<unsafe extern "C" fn()>(&lib, b"SteamAPI_RunCallbacks")?;
-        let mut error = [0u8; 1024];
-        if init(error.as_mut_ptr().cast()) != 0 {
-            let details = CStr::from_bytes_until_nul(&error)
-                .map(|message| message.to_string_lossy())
-                .unwrap_or_default();
-            return Err(format!(
-                "STEAM_NOT_READY: войдите в Steam и повторите запуск. {details}"
-            ));
-        }
+        // Диагностика SDK может содержать идентификатор аккаунта.
+        wait_for_steam(cancel, || {
+            let mut error = [0u8; 1024];
+            if init(error.as_mut_ptr().cast()) == 0 { Ok(()) } else { Err(INITIALIZING) }
+        }, std::thread::sleep)?;
         let _session = Session(shutdown);
         let apps = sym::<unsafe extern "C" fn() -> Ptr>(&lib, b"SteamAPI_SteamApps_v009")?();
         let user = sym::<unsafe extern "C" fn() -> Ptr>(&lib, b"SteamAPI_SteamUser_v023")?();
-        if apps.is_null() || user.is_null() {
+        let utils = sym::<unsafe extern "C" fn() -> Ptr>(&lib, b"SteamAPI_SteamUtils_v010")?();
+        if apps.is_null() || user.is_null() || utils.is_null() {
             return Err("Службы Steam недоступны".into());
         }
-        let license = sym::<unsafe extern "C" fn(Ptr, u32) -> bool>(
-            &lib,
-            b"SteamAPI_ISteamApps_BIsSubscribedApp",
-        )?;
+        let app_id = sym::<unsafe extern "C" fn(Ptr) -> u32>(&lib, b"SteamAPI_ISteamUtils_GetAppID")?;
+        if app_id(utils) != 4000 {
+            return Err("Steam открыл сессию другой игры. Перезапустите Hub и Steam.".into());
+        }
+        let license = sym::<unsafe extern "C" fn(Ptr) -> bool>(&lib, b"SteamAPI_ISteamApps_BIsSubscribed")?;
         let logged =
             sym::<unsafe extern "C" fn(Ptr) -> bool>(&lib, b"SteamAPI_ISteamUser_BLoggedOn")?;
-        if !logged(user) || !license(apps, 4000) {
-            return Err("Требуется вход в Steam с лицензией Garry’s Mod.".into());
-        }
+        let ready = |needs_network| wait_for_steam(cancel, || {
+            pump();
+            access(license(apps), logged(user), needs_network)
+        }, std::thread::sleep);
+        ready(false)?;
         if op == Operation::License { return Ok(()); }
         let ugc = sym::<unsafe extern "C" fn() -> Ptr>(&lib, b"SteamAPI_SteamUGC_v021")?();
         if ugc.is_null() { return Err("Steam Workshop недоступен.".into()); }
@@ -209,6 +257,7 @@ pub fn run_at(op: Operation, steam_root: &Path, game: &Path) -> Result<(), Strin
             return if op == Operation::Preview {
                 output(json!({"missing": missing, "hasAny": has_any}))
             } else {
+                if !unsubscribed.is_empty() { ready(true)?; }
                 output(json!({"unavailable": subscribe_missing(&lib, ugc, pump, unsubscribed)?}))
             };
         }
@@ -289,6 +338,7 @@ pub fn run_at(op: Operation, steam_root: &Path, game: &Path) -> Result<(), Strin
             if check {
                 return Err(format!("В кэше Steam готово {done}/{total}. Требуется обновить Workshop {remaining:?}."));
             }
+            if !logged(user) { ready(true)?; }
             for &id in &remaining {
                 if active.len() >= 2 {
                     break;
@@ -585,6 +635,42 @@ fn hash_block(file: &mut impl Read, buffer: &mut [u8], mut length: u64) -> io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_is_not_a_license_denial_and_downloads_still_require_a_connection() {
+        assert_eq!(access(true, false, false), Ok(()));
+        assert_eq!(access(true, false, true), Err(OFFLINE));
+        for network in [true, false] {
+            assert_eq!(access(false, false, network), Err(OFFLINE));
+            assert_eq!(access(false, true, network), Err(ACCESS_PENDING));
+            assert_eq!(access(true, true, network), Ok(()));
+        }
+    }
+
+    #[test]
+    fn startup_recovers_without_a_second_click_and_cached_access_is_immediate() {
+        let cancel = AtomicBool::new(false);
+        let mut probes = [Err(INITIALIZING), access(false, false, false),
+            access(false, true, false), access(true, true, false)].into_iter();
+        let mut pauses = 0;
+        wait_for_steam(&cancel, || probes.next().unwrap(), |_| pauses += 1).unwrap();
+        assert_eq!(pauses, 3);
+        wait_for_steam(&cancel, || access(true, false, false), |_| panic!("already ready")).unwrap();
+    }
+
+    #[test]
+    fn steam_wait_is_bounded_cancellable_and_never_grants_access_on_timeout() {
+        let cancel = AtomicBool::new(false);
+        let mut elapsed = Duration::ZERO;
+        let result = wait_for_steam(&cancel, || access(false, true, false), |d| elapsed += d);
+        assert_eq!(result.unwrap_err(), ACCESS_PENDING);
+        assert_eq!(elapsed, Duration::from_secs(5));
+        let mut polls = 0;
+        let result = wait_for_steam(&cancel, || { polls += 1; Err(OFFLINE) },
+            |_| cancel.store(true, Ordering::Release));
+        assert_eq!(result.unwrap_err(), "LAUNCH_CANCELLED");
+        assert_eq!(polls, 1);
+    }
 
     fn fixture() -> Vec<u8> {
         let mut gma = b"GMAD\x03".to_vec();

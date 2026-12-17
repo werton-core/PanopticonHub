@@ -208,16 +208,17 @@ fn content_command(operation: &str, steam: &Path, game: &Path) -> Result<Command
         .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        // Steamworks пишет диагностические сообщения с ID игрока в stderr.
+        // Протокол рабочих процессов использует только stdout.
+        .stderr(Stdio::null());
     Ok(command)
 }
 
-fn content_error(stderr: &str) -> String {
-    if stderr.trim().is_empty() {
-        "Подготовка Steam завершилась ошибкой".into()
-    } else {
-        stderr.trim().to_owned()
-    }
+fn content_error(output: &str) -> String {
+    output.lines().rev().find_map(|line| {
+        let value: String = serde_json::from_str(line.strip_prefix("ERR ")?).ok()?;
+        (!value.trim().is_empty()).then_some(value)
+    }).unwrap_or_else(|| "Не удалось подготовить файлы. Проверьте Steam и повторите попытку.".into())
 }
 
 fn preload_content(
@@ -240,8 +241,11 @@ fn preload_content(
     let proxy = notify.clone();
     let reader = thread::spawn(move || {
         let mut plan = None;
+        let mut error = String::new();
         for line in BufReader::new(out).lines().map_while(Result::ok) {
-            if let Some((a, b)) = line
+            if line.starts_with("ERR ") {
+                error = line;
+            } else if let Some((a, b)) = line
                 .split_once('/')
                 .and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?)))
             {
@@ -253,7 +257,7 @@ fn preload_content(
                 plan = Some(result);
             }
         }
-        plan
+        (plan, error)
     });
     loop {
         if cancel.load(Ordering::Acquire) {
@@ -263,16 +267,11 @@ fn preload_content(
             return Err("LAUNCH_CANCELLED".into());
         }
         if let Some(exit) = child.try_wait().map_err(|e| e.to_string())? {
-            let plan = reader.join().ok().flatten();
+            let (plan, error) = reader.join().unwrap_or_default();
             if exit.success() {
                 return plan.ok_or_else(|| "Steam не вернул план загрузки Workshop.".into());
             }
-            let err = BufReader::new(child.stderr.take().unwrap())
-                .lines()
-                .map_while(Result::ok)
-                .collect::<Vec<_>>()
-                .join(" ");
-            return Err(content_error(&err));
+            return Err(content_error(&error));
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -281,7 +280,7 @@ fn preload_content(
 fn workshop_request(operation: &str, steam: &Path, game: &Path) -> Answer {
     let output = content_command(operation, steam, game)?.output().map_err(|e| e.to_string())?;
     if !output.status.success() {
-        return Err(content_error(&String::from_utf8_lossy(&output.stderr)));
+        return Err(content_error(&String::from_utf8_lossy(&output.stdout)));
     }
     serde_json::from_slice(&output.stdout).map(Some).map_err(|error| error.to_string())
 }
@@ -296,6 +295,39 @@ fn install_receipt() -> Option<Value> {
     if data["owner"] != "PanopticonHubSetup/1" { return None; }
     Some(data)
 }
+fn ensure_steam(
+    steam: &Path,
+    mode: game::LaunchMode,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if game_profile::steam_running(steam)? {
+        return Ok(());
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err("LAUNCH_CANCELLED".into());
+    }
+    if mode == game::LaunchMode::Direct || versions::managed_path().is_some() {
+        return Err("STEAM_NOT_RUNNING: запустите Steam и войдите в аккаунт.".into());
+    }
+    // Workshop нужен до -applaunch. Сначала открываем только библиотеку,
+    // чтобы Steam не запустил игру до подготовки файлов Hub.
+    shell::open(OsStr::new("steam://open/games/details/4000"))
+        .map_err(|e| format!("STEAM_PROTOCOL: {e}"))?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err("LAUNCH_CANCELLED".into());
+        }
+        if game_profile::steam_running(steam)? {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("STEAM_NOT_RUNNING: откройте Steam и повторите запуск.".into());
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
 fn prepare_installation(
     steam: &std::path::Path,
     game: &std::path::Path,
@@ -820,18 +852,15 @@ fn actor(
                             if stopping.load(Ordering::Acquire) {
                                 return Err("LAUNCH_CANCELLED".into());
                             }
-                            if launch_mode == game::LaunchMode::Direct && !game_profile::steam_running(&steam)? {
-                                return Err("STEAM_NOT_RUNNING: запустите Steam и войдите в аккаунт.".into());
-                            }
+                            ensure_steam(&steam, launch_mode, &cancel)?;
                             let preview_after_update = panopticon_enabled && workshop_pending
                                 && hub_backend::steam::inspect_source(&steam, &game).is_err();
                             let req = prepare_installation(&steam, &game, &cancel, &p)?;
                             if preview_after_update { return Err("WORKSHOP_PREVIEW_READY".into()); }
                             game_profile::check_running_at(&req.game_root)?;
-                            let selected=versions::before_play(&req,&cancel,|event| {
+                            versions::before_play(&req,&cancel,|event| {
                                 send_ui(&p,Ui::Progress(json!({"phase":"preparingVersion","version":event})));
                             })?;
-                            let launch_mode=if selected.game_root==req.game_root { launch_mode } else {game::LaunchMode::Direct};
                             send_ui(&p, Ui::Progress(json!({"phase":"checkingContent"})));
                             let plan = preload_content(&req, prepare_panopticon, filter, &cancel, &p)?;
                             if prepare_panopticon { send_ui(&p, Ui::WorkshopPrepared); }
@@ -844,10 +873,16 @@ fn actor(
                                 return Err("LAUNCH_CANCELLED".into());
                             }
                             let proxy_status = p.clone();
+                            let mut actual_mode = launch_mode;
                             let mut on_status = move |status: &str| {
+                                match status {
+                                    "startingGame" => actual_mode = game::LaunchMode::Direct,
+                                    "startingSteam" => actual_mode = game::LaunchMode::Steam,
+                                    _ => {}
+                                }
                                 if status == "launchTimeout" {
                                     send_ui(&proxy_status, Ui::Push(json!({"kind":"event","channel":"launchTimeout",
-                                        "args":[{"message":launch_mode.timeout_message(),"mode":launch_mode}]})));
+                                        "args":[{"message":actual_mode.timeout_message(),"mode":actual_mode}]})));
                                 } else {
                                     send_ui(&proxy_status, Ui::Progress(json!({"phase": status})));
                                 }
@@ -1424,6 +1459,9 @@ fn main() {
     if let Err(e) = result {
         if args.is_empty() {
             shell::error(&e)
+        } else if matches!(args[0].as_str(), "--game-version-worker" | "--content-worker" | "--workshop-preview" | "--workshop-subscribe") {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stdout().lock(), "ERR {}", json!(e));
         } else {
             eprintln!("{e}")
         }
@@ -1436,10 +1474,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cancelled_and_explicit_direct_launch_never_start_a_closed_steam_client() {
+        let absent = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(true);
+        assert_eq!(ensure_steam(absent.path(), game::LaunchMode::Steam, &cancel).unwrap_err(), "LAUNCH_CANCELLED");
+        cancel.store(false, Ordering::Release);
+        let error = ensure_steam(absent.path(), game::LaunchMode::Direct, &cancel).unwrap_err();
+        assert!(error.starts_with("STEAM_NOT_RUNNING"));
+    }
+
+    #[test]
+    fn worker_error_only_uses_our_framed_messages() {
+        let trace = "Setting breakpad minidump AppID = 4000\nSteamInternal_SetMinidumpSteamID: Caching Steam ID: 123 [API loaded no]\n";
+        assert_eq!(content_error(trace), content_error(""));
+        assert_eq!(content_error("ERR invalid json"), content_error(""));
+        for error in ["STEAM_NOT_RUNNING: откройте Steam.", "LAUNCH_CANCELLED", "Ошибка\nподготовки"] {
+            assert_eq!(content_error(&format!("{trace}ERR {}\r\n{trace}", json!(error))), error);
+        }
+    }
+
+    #[test]
     fn launch_mode_uses_the_existing_json_format() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("launch-mode.json");
-        assert_eq!(read_launch_mode(&path), game::LaunchMode::Direct);
+        assert_eq!(read_launch_mode(&path), game::LaunchMode::Steam);
         fs::write(&path, b"\"direct\"").unwrap();
         assert_eq!(read_launch_mode(&path), game::LaunchMode::Direct);
         write_launch_mode(&path, game::LaunchMode::Steam).unwrap();

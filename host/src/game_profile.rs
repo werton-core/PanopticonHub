@@ -416,7 +416,9 @@ mod tests {
             let exe = dir.join("gmod.exe");
             fs::copy(&source, &exe).unwrap();
             Command::new(exe)
-                .args(["-n", "3", "127.0.0.1"])
+                // Как и в тесте закрытия выше, процесс должен оставаться
+                // жив до явного завершения даже при нагруженном диске.
+                .args(["-n", "10", "127.0.0.1"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .creation_flags(0x0800_0000)

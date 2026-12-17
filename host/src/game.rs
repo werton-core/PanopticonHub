@@ -541,12 +541,48 @@ impl DisplayMode {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LaunchMode {
-    Steam,
     #[default]
+    Steam,
     Direct,
 }
 
 impl LaunchMode {
+    // -applaunch всегда использует установленную в библиотеке ветку,
+    // даже если пользователь выбрал другую сборку в Hub.
+    fn for_installation(self, managed: bool) -> Self {
+        if managed { Self::Direct } else { self }
+    }
+
+    fn command(self, request: &LaunchRequest, display: DisplayMode) -> Command {
+        let mut command = match self {
+            Self::Steam => {
+                let mut cmd = Command::new(request.steam_root.join("steam.exe"));
+                cmd.current_dir(&request.steam_root).args(["-applaunch", "4000"]);
+                cmd
+            }
+            Self::Direct => {
+                let mut cmd = Command::new(&request.executable);
+                // При заданном извне SteamGameId клиент подключает Overlay
+                // уже после создания устройства D3D9. Контекст игры создаёт
+                // сам Steamworks. Для определения приложения достаточно AppId.
+                cmd.current_dir(&request.game_root)
+                    .env("SteamAppId", "4000")
+                    .env_remove("SteamGameId")
+                    .env_remove("SteamOverlayGameId")
+                    .arg("-steam")
+                    .args(request.branch.game_arguments());
+                cmd
+            }
+        };
+        command.args(["-novid", "-panopticon-hub-session"])
+            .args(display.arguments())
+            .creation_flags(0x08000000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
     pub fn timeout_message(self) -> String {
         let hint = match self {
             Self::Steam => "Выберите 64-битный вариант запуска текущей ветки в Steam или включите прямой запуск в Hub.",
@@ -592,7 +628,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
     let stock = steam::inspect_source(steam_root, game_root)?;
     let request = crate::versions::resolve(&stock)?;
     let managed = request.game_root != stock.game_root;
-    let launch_mode = if managed { LaunchMode::Direct } else { launch_mode };
+    let launch_mode = launch_mode.for_installation(managed);
     game_profile::check_running_at(&stock.game_root)?;
     let game_root = request.game_root.as_path();
     let root = ordinary(game_root, "garrysmod")?;
@@ -713,38 +749,16 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         check_cancel(&cancel)?;
         session.started = true;
         save_session(&journal, &session)?;
-        let mut launcher = if launch_mode == LaunchMode::Direct {
-            let _ = writeln!(std::io::stdout().lock(), "STATUS startingGame");
-            if !game_profile::steam_running(steam_root)? {
-                return Err("STEAM_NOT_RUNNING: запустите Steam и войдите в аккаунт.".into());
-            }
-            Command::new(&request.executable)
-                .current_dir(game_root)
-                .env("SteamAppId", "4000")
-                .env("SteamGameId", "4000")
-                .arg("-steam")
-                .args(request.branch.game_arguments())
-                .args(["-novid", "-panopticon-hub-session"])
-                .args(display_mode.arguments())
-                .creation_flags(0x08000000)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err| format!("Не удалось запустить Garry’s Mod напрямую: {err}"))?
-        } else {
-            let _ = writeln!(std::io::stdout().lock(), "STATUS startingSteam");
-            Command::new(request.steam_root.join("steam.exe"))
-                .current_dir(&request.steam_root)
-                .args(["-applaunch", "4000", "-novid", "-panopticon-hub-session"])
-                .args(display_mode.arguments())
-                .creation_flags(0x08000000)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err| format!("Не удалось передать запуск в Steam: {err}"))?
+        if launch_mode == LaunchMode::Direct && !game_profile::steam_running(steam_root)? {
+            return Err("STEAM_NOT_RUNNING: запустите Steam и войдите в аккаунт.".into());
+        }
+        let (phase, failure) = match launch_mode {
+            LaunchMode::Steam => ("startingSteam", "Не удалось передать запуск в Steam"),
+            LaunchMode::Direct => ("startingGame", "Не удалось запустить Garry’s Mod"),
         };
+        let _ = writeln!(std::io::stdout().lock(), "STATUS {phase}");
+        let mut launcher = launch_mode.command(&request, display_mode).spawn()
+            .map_err(|err| format!("{failure}. {err}"))?;
         let _ = writeln!(std::io::stdout().lock(), "STATUS waitingGame");
         let deadline = Instant::now() + GAME_START_TIMEOUT;
         let expected_pid = (launch_mode == LaunchMode::Direct).then(|| launcher.id());
@@ -941,11 +955,43 @@ mod tests {
     }
 
     #[test]
-    fn legacy_launch_options_default_to_direct_x64() {
+    fn library_defaults_to_steam_and_separate_build_keeps_its_own_executable() {
         let options: LaunchOptions = serde_json::from_str(
             r#"{"allowed":[],"blocked":[],"unavailable":[],"skip_loading_screen":false}"#,
         ).unwrap();
-        assert_eq!(options.launch_mode, LaunchMode::Direct);
+        assert_eq!(options.launch_mode, LaunchMode::Steam);
+        let request = LaunchRequest {
+            steam_root: PathBuf::from(r"C:\Program Files (x86)\Steam"),
+            game_root: PathBuf::from(r"D:\Steam Library\GarrysMod"),
+            executable: PathBuf::from(r"D:\Steam Library\GarrysMod\gmod_win64.exe"),
+            branch: steam::GameBranch::Public,
+            build_id: "1".into(),
+        };
+        let cmd = options.launch_mode.for_installation(false).command(&request, DisplayMode::Profile);
+        assert_eq!(cmd.get_program(), request.steam_root.join("steam.exe"));
+        assert!(cmd.get_args().eq(["-applaunch", "4000", "-novid", "-panopticon-hub-session"]));
+        assert_eq!(LaunchMode::Direct.for_installation(false), LaunchMode::Direct);
+        for (branch, image) in [
+            (steam::GameBranch::Public, steam::PUBLIC_X64_EXE),
+            (steam::GameBranch::X86_64, steam::BETA_X64_EXE),
+        ] {
+            let request = LaunchRequest {
+                executable: request.game_root.join(image), branch, ..request.clone()
+            };
+            let cmd = LaunchMode::Steam.for_installation(true).command(&request, DisplayMode::Fullscreen);
+            assert_eq!(cmd.get_program(), request.executable);
+            assert_eq!(cmd.get_current_dir(), Some(request.game_root.as_path()));
+            let args = cmd.get_args().collect::<Vec<_>>();
+            assert!(!args.iter().any(|a| *a == "-applaunch"));
+            assert_eq!(args.iter().any(|a| *a == "garrysmod"), branch == steam::GameBranch::X86_64);
+            assert!(args.iter().any(|a| *a == "-panopticon-hub-session"));
+            assert!(args.iter().any(|a| *a == "-fullscreen"));
+            let env = |name: &str| cmd.get_envs()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value);
+            assert_eq!(env("SteamAppId"), Some(Some(std::ffi::OsStr::new("4000"))));
+            assert_eq!(env("SteamGameId"), Some(None));
+            assert_eq!(env("SteamOverlayGameId"), Some(None));
+        }
     }
 
     #[test]

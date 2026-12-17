@@ -12,7 +12,7 @@
             steam: 'Через Steam',
             steamHelp: 'Если Steam предложит выбрать вариант запуска, выберите 64-битный Garry’s Mod.',
             direct: 'Напрямую',
-            directHelp: 'Запускает 64-битную игру. Оставьте Steam открытым.',
+            directHelp: 'Hub откроет 64-битную игру из её папки. Войдите в Steam под аккаунтом с доступом к игре.',
             display: 'Режим экрана игры',
             profile: 'Как в игре',
             profileHelp: 'Garry’s Mod открывается в том режиме, который сохранён в его настройках.',
@@ -33,7 +33,8 @@
             loadError: 'Не удалось загрузить настройки запуска. Повторите попытку.',
             saveError: 'Не удалось сохранить настройки запуска. Повторите попытку.',
             version: 'Версия Garry’s Mod',
-            managed: 'Отдельную сборку Hub запускает напрямую. Оставьте Steam открытым.',
+            managed: 'Hub запускает эту сборку из отдельной папки. Оставьте Steam открытым. По умолчанию оверлей Steam открывается по Shift+Tab.',
+            separate: 'Отдельная сборка',
             preparingVersion: 'Проверяем версию игры',
             timeoutTitle: 'Игра не запустилась',
             timeoutText: 'Garry’s Mod не открыл окно за 60 секунд. Проверьте загрузки в Steam и повторите запуск.',
@@ -45,7 +46,7 @@
             checkingContent: 'Проверяем Workshop',
             preparingFiles: 'Готовим файлы',
             startingSteam: 'Передаём запуск в Steam',
-            startingGame: 'Запускаем Garry’s Mod напрямую',
+            startingGame: 'Запускаем Garry’s Mod',
             waitingGame: 'Ждём окно игры',
         },
         en: {
@@ -55,7 +56,7 @@
             steam: 'Through Steam',
             steamHelp: 'If Steam asks how to launch the game, choose the 64-bit option.',
             direct: 'Direct',
-            directHelp: 'Starts the 64-bit game. Keep Steam open.',
+            directHelp: 'Hub runs the 64-bit game from its folder. Sign in to Steam with an account that has access to the game.',
             display: 'Game display mode',
             profile: 'As in game',
             profileHelp: 'Garry’s Mod opens in the mode saved in its own settings.',
@@ -76,7 +77,8 @@
             loadError: 'Could not load the launch settings. Try again.',
             saveError: 'Could not save the launch settings. Try again.',
             version: 'Garry’s Mod version',
-            managed: 'Hub starts a separate build directly. Keep Steam open.',
+            managed: 'Hub starts this build from its own folder. Keep Steam open. The default Steam overlay shortcut is Shift+Tab.',
+            separate: 'Separate build',
             preparingVersion: 'Checking game version',
             timeoutTitle: 'The game did not start',
             timeoutText: 'Garry’s Mod did not open a window within 60 seconds. Check your Steam downloads and try again.',
@@ -88,7 +90,7 @@
             checkingContent: 'Checking Workshop',
             preparingFiles: 'Preparing files',
             startingSteam: 'Handing off to Steam',
-            startingGame: 'Starting Garry’s Mod directly',
+            startingGame: 'Starting Garry’s Mod',
             waitingGame: 'Waiting for the game window',
         },
         fr: {
@@ -98,7 +100,7 @@
             steam: 'Via Steam',
             steamHelp: 'Si Steam vous propose plusieurs modes de lancement, choisissez l’option 64 bits.',
             direct: 'Direct',
-            directHelp: 'Lance le jeu en 64 bits. Laissez Steam ouvert.',
+            directHelp: 'Le Hub lance le jeu 64 bits depuis son dossier. Connectez-vous à Steam avec un compte qui a accès au jeu.',
             display: 'Mode d’affichage du jeu',
             profile: 'Comme dans le jeu',
             profileHelp: 'Garry’s Mod s’ouvre dans le mode enregistré dans ses propres réglages.',
@@ -119,7 +121,8 @@
             loadError: 'Impossible de charger les paramètres de lancement. Réessayez.',
             saveError: 'Impossible d’enregistrer les paramètres de lancement. Réessayez.',
             version: 'Version de Garry’s Mod',
-            managed: 'Hub lance les versions séparées directement. Laissez Steam ouvert.',
+            managed: 'Le Hub lance cette version depuis son propre dossier. Laissez Steam ouvert. Par défaut, Maj+Tab ouvre l’overlay Steam.',
+            separate: 'Version séparée',
             preparingVersion: 'Vérification de la version du jeu',
             timeoutTitle: 'Le jeu ne démarre pas',
             timeoutText: 'Garry’s Mod n’a pas ouvert de fenêtre en 60 secondes. Vérifiez vos téléchargements dans Steam et réessayez.',
@@ -131,7 +134,7 @@
             checkingContent: 'Vérification du Workshop',
             preparingFiles: 'Préparation des fichiers',
             startingSteam: 'Transfert à Steam',
-            startingGame: 'Lancement direct de Garry’s Mod',
+            startingGame: 'Lancement de Garry’s Mod',
             waitingGame: 'Attente de la fenêtre du jeu',
         },
     };
@@ -275,7 +278,7 @@
 
         let loaded = false, managed = false;
         function enableOptions() {
-            options.forEach(input => { input.disabled = managed && input.value === 'steam'; });
+            options.forEach(input => { input.disabled = false; });
             change.disabled = false;
         }
         async function loadMode() {
@@ -292,8 +295,18 @@
                 if (display !== 'profile' && display !== 'fullscreen') throw new Error('Invalid display mode');
                 loaded = true;
                 managed = Boolean(version?.managed);
-                modes.inputs.forEach(input => { input.checked = input.value === (managed ? 'direct' : mode); });
-                if (managed) modes.inputs[0].closest('label').querySelector('.st-set-desc').textContent = text.managed;
+                modes.inputs.forEach(input => { input.checked = input.value === mode; });
+                if (managed) {
+                    const standalone = block(text.mode);
+                    const row = element('div', 'st-set-row');
+                    const caption = element('span', 'pt-version-path');
+                    const build = version.edition === 'pinned' ? 'x86-64 · 10260' : 'x64';
+                    caption.append(element('span', 'st-set-name', text.separate + ' · ' + build),
+                        element('span', 'st-set-desc', text.managed));
+                    row.append(caption);
+                    standalone.body.append(row);
+                    modes.section.replaceWith(standalone.section);
+                }
                 displays.inputs.forEach(input => { input.checked = input.value === display; });
                 enableOptions();
                 statusText(view.status);

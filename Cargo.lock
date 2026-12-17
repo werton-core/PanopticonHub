@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "panopticon-hub"
-version = "0.2.58"
+version = "0.2.59"
 dependencies = [
  "crc32fast",
  "hub-backend",
@@ -1641,7 +1641,7 @@ dependencies = [
 
 [[package]]
 name = "panopticon-setup"
-version = "0.2.58"
+version = "0.2.59"
 dependencies = [
  "serde",
  "serde_json",

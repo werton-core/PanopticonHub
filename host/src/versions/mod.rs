@@ -1,5 +1,6 @@
 //! Выбор клиента Garry’s Mod. Установка Steam остаётся источником лицензии,
 //! Workshop и общих ресурсов. Сборка 10260 не зависит от активной бета-ветки.
+mod chunks;
 mod install;
 mod inventory;
 pub mod profile;
@@ -302,9 +303,9 @@ fn prepare(
     notify: &mut dyn FnMut(Value),
 ) -> Result<Value, String> {
     let _guard = lock()?;
-    // Пока Steam не подтвердил завершение, не трогаем депо. Готовые
-    // сборки и импорт из папки/ZIP по-прежнему доступны.
-    let can_import_depots = steam_download::recover(&stock.steam_root).is_ok();
+    // Восстановление исходных файлов требует подтверждения от Steam.
+    // Для чтения проверенных копий и загрузки по частям оно не нужно.
+    let _ = steam_download::recover(&stock.steam_root);
     let previous = preferences();
     let install = installation();
     let explicit = choice.is_some();
@@ -331,6 +332,25 @@ fn prepare(
         storage,
         source,
     } = choice;
+    // У исправной 10260 доступ проверит следующий этап запуска (Workshop).
+    // Здесь проверка нужна до установки, смены версии или первого ремонта.
+    let authorize = || {
+        workshop::run_cancellable(
+            workshop::Operation::License,
+            &stock.steam_root,
+            &stock.game_root,
+            cancel,
+        )
+    };
+    let before_repair = if !explicit
+        && edition == Edition::Pinned
+        && previous.as_ref().and_then(|p| p.managed) == Some(PINNED)
+    {
+        Some(authorize)
+    } else {
+        authorize()?;
+        None
+    };
     let stock_only =
         edition == Edition::Public && auto_update && stock.branch == GameBranch::Public;
     let storage = if stock_only && (directory(&storage, PINNED).is_err() || !storage.is_dir()) {
@@ -417,11 +437,10 @@ fn prepare(
             release,
             source: source.as_deref(),
             previous: superseded.as_ref().map(|(_, dir)| dir.as_path()),
-            can_import_depots,
             cancel,
             notify,
         }
-        .run(full)?;
+        .run(full, before_repair)?;
     }
     if cancel.load(Ordering::Acquire) {
         return Err("LAUNCH_CANCELLED".into());
@@ -473,7 +492,6 @@ pub fn worker(steam_root: &Path, game: &Path) -> Result<(), String> {
     if !game_profile::steam_running(steam_root)? {
         return Err("STEAM_NOT_RUNNING: откройте Steam и войдите в свой аккаунт.".into());
     }
-    workshop::run_at(workshop::Operation::License, steam_root, game)?;
     let mut stdout = std::io::stdout().lock();
     let result = prepare(&stock, choice, &cancel, &mut |event| {
         let _ = writeln!(stdout, "STATUS {event}");
@@ -505,6 +523,7 @@ pub fn configure(
         }
     });
     let mut result = None;
+    let mut error = String::new();
     let mut stopped = false;
     loop {
         if cancel.load(Ordering::Acquire) && !stopped {
@@ -522,6 +541,8 @@ pub fn configure(
                     }
                 } else if let Some(raw) = line.strip_prefix("OK ") {
                     result = serde_json::from_str(raw).ok();
+                } else if line.starts_with("ERR ") {
+                    error = line;
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -529,11 +550,8 @@ pub fn configure(
         }
     }
     let _ = reader.join();
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err(crate::content_error(&String::from_utf8_lossy(
-            &output.stderr,
-        )));
+    if !child.wait().map_err(|e| e.to_string())?.success() {
+        return Err(crate::content_error(&error));
     }
     result.ok_or_else(|| "Не удалось получить результат установки Garry’s Mod.".into())
 }

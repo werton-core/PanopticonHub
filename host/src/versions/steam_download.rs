@@ -26,7 +26,7 @@ const FILTER: &str = "+sDepotDownloadFileFilter";
 const MAX_FILTER: usize = 470;
 const MAX_REPLY: u64 = 2 * 1024 * 1024;
 
-fn invoke(steam: &Path, args: &[&str]) -> Result<(), String> {
+pub(super) fn invoke(steam: &Path, args: &[&str]) -> Result<(), String> {
     if !game_profile::steam_running(steam)? {
         return Err("STEAM_NOT_RUNNING: откройте Steam и войдите в свой аккаунт.".into());
     }

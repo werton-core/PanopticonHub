@@ -118,7 +118,8 @@
 
 .pt-launch-choice:hover { background: #ffffff05; }
 .pt-launch-choice:has(input:checked) .st-set-name { color: var(--st-gold2); }
-.pt-launch-choice .st-set-desc { display: block; max-width: none; }
+.pt-launch-choice .st-set-desc,
+#pt-launch-settings .pt-version-path .st-set-desc { display: block; max-width: none; }
 .pt-launch-choice input {
     width: 16px;
     height: 16px;

@@ -148,7 +148,8 @@ pub fn pinned() -> Result<Vec<Item>, String> {
         .collect()
 }
 
-// Valve ContentManifestPayload. Чанки загрузки обрабатывает сам Steam.
+// Valve ContentManifestPayload. Для восстановления 10260 можно повторно
+// использовать совпадающие фрагменты даже при смене смещения внутри VPK.
 #[derive(Message)]
 struct Payload {
     #[prost(message, repeated, tag = "1")]
@@ -164,6 +165,17 @@ struct Mapping {
     flags: u32,
     #[prost(bytes, tag = "5")]
     digest: Vec<u8>,
+    #[prost(message, repeated, tag = "6")]
+    chunks: Vec<Chunk>,
+}
+#[derive(Message)]
+pub(super) struct Chunk {
+    #[prost(bytes, tag = "1")]
+    pub hash: Vec<u8>,
+    #[prost(uint64, tag = "3")]
+    pub offset: u64,
+    #[prost(uint32, tag = "4")]
+    pub size: u32,
 }
 #[derive(Message)]
 struct Metadata {
@@ -188,7 +200,7 @@ fn block<'a>(input: &mut &'a [u8], magic: u32) -> Option<&'a [u8]> {
     Some(data)
 }
 
-fn parse_manifest(mut input: &[u8], depot: u32, id: u64) -> Option<Vec<Item>> {
+fn parse_payload(mut input: &[u8], depot: u32, id: u64) -> Option<(Payload, u64)> {
     let body = block(&mut input, 0x71f617d0)?;
     let meta = Metadata::decode(block(&mut input, 0x1f4812be)?).ok()?;
     if meta.depot != depot
@@ -203,6 +215,11 @@ fn parse_manifest(mut input: &[u8], depot: u32, id: u64) -> Option<Vec<Item>> {
     if payload.files.len() > 40_000 {
         return None;
     }
+    Some((payload, meta.bytes))
+}
+
+fn parse_manifest(input: &[u8], depot: u32, id: u64) -> Option<Vec<Item>> {
+    let (payload, bytes) = parse_payload(input, depot, id)?;
     let mut total = 0_u64;
     let mut items = Vec::new();
     for file in payload.files {
@@ -222,16 +239,45 @@ fn parse_manifest(mut input: &[u8], depot: u32, id: u64) -> Option<Vec<Item>> {
             hash,
         });
     }
-    (total == meta.bytes).then_some(items)
+    (total == bytes).then_some(items)
 }
 
-pub fn manifest(path: &Path, depot: u32, id: u64) -> Option<(Vec<Item>, Vec<u8>)> {
+fn manifest_bytes(path: &Path) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
     if file.metadata().ok()?.len() > MAX_MANIFEST {
         return None;
     }
     let mut bytes = Vec::new();
     file.take(MAX_MANIFEST).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+pub(super) fn chunks(path: &Path, depot: u32, id: u64) -> Option<Vec<(String, Vec<Chunk>)>> {
+    let (payload, _) = parse_payload(&manifest_bytes(path)?, depot, id)?;
+    let mut result = Vec::new();
+    for mut file in payload.files {
+        let name = file.path.replace('\\', "/");
+        if file.flags & 64 != 0 || !safe_name(&name) || file.size > 4 << 30 {
+            continue;
+        }
+        file.chunks.sort_unstable_by_key(|c| c.offset);
+        let mut offset = 0;
+        for c in &file.chunks {
+            if c.offset != offset || c.hash.len() != 20 || !(1..=1_048_576).contains(&c.size) {
+                return None;
+            }
+            offset += u64::from(c.size);
+        }
+        if offset != file.size {
+            return None;
+        }
+        result.push((name, file.chunks));
+    }
+    Some(result)
+}
+
+pub fn manifest(path: &Path, depot: u32, id: u64) -> Option<(Vec<Item>, Vec<u8>)> {
+    let bytes = manifest_bytes(path)?;
     parse_manifest(&bytes, depot, id).map(|items| (items, bytes))
 }
 
