@@ -22,9 +22,9 @@ end
 do
     local bridgeInstalled, bridgedPanel
     local defaultLoadingPage = "asset://garrysmod/html/loading.html"
-    local lastHTML, lastStatus, previousStatus
+    local lastHTML, lastStatus
     local escapeDown = input.IsKeyDown(KEY_ESCAPE)
-    local hideIndicator, nextIndicatorCheck = false, 0
+    local hideIndicator = false
     local wasLoading = false
 
     local function publishLoading(loading)
@@ -47,14 +47,23 @@ do
             local activate, deactivate = panel.OnActivate, panel.OnDeactivate
             function panel:OnActivate()
                 lastHTML, lastStatus = nil, nil
+                self.OldStatus, self.JavascriptRun = nil, nil
                 escapeDown = input.IsKeyDown(KEY_ESCAPE)
-                nextIndicatorCheck = 0
                 activate(self)
-                if IsValid(self.HTML) then publishLoading(true) end
+                local html = self.HTML
+                if not IsValid(html) then return end
+                if self.LoadedURL == defaultLoadingPage then
+                    -- Ранний вызов RunJavascript мог попасть ещё в пустой документ.
+                    local ready = html.OnDocumentReady
+                    function html:OnDocumentReady(url)
+                        if ready then ready(self, url) end
+                        if self == panel.HTML then lastHTML, lastStatus = nil, nil end
+                    end
+                end
+                publishLoading(true)
             end
 
             function panel:OnDeactivate()
-                previousStatus = lastStatus
                 deactivate(self)
                 self.OldStatus = nil
                 self.JavascriptRun = nil
@@ -70,12 +79,9 @@ do
                 end
                 if html:IsLoading() then return end
 
-                -- После отмены движок может на короткое время вернуть текст прежней загрузки.
-                local status = GetLoadStatus() or ""
-                if previousStatus then
-                    if status == previousStatus then return end
-                    previousStatus = nil
-                end
+                -- Сравниваем только в рамках текущего документа, в том числе при повторном входе.
+                local status = GetLoadStatus()
+                if not status or status == "" then return end
                 if html == lastHTML and status == lastStatus then return end
                 lastHTML, lastStatus = html, status
                 self:RunJavascript("if (window.STLoadingStatus) window.STLoadingStatus('" .. status:JavascriptSafe() .. "')")
@@ -89,24 +95,21 @@ do
     -- Штатное окно может появиться заново после отмены или повторного входа.
     hook.Add("Think", "PanopticonHub.LoadingIndicator", function()
         installLoadingBridge()
+        local loading = IsInLoading()
+        local native = PanopticonNative
+        if loading ~= wasLoading then
+            wasLoading = loading
+            if not bridgeInstalled then publishLoading(loading) end
+            if not loading and hideIndicator and native and native.HideLoadingDialog then
+                native.HideLoadingDialog()
+            end
+            hideIndicator = loading and native and native.HideLoadingDialog and native.GetLoadingIndicator
+                and native.GetLoadingIndicator() == false
+        end
+        if not loading or not hideIndicator or not native then return end
         local pressed = input.IsKeyDown(KEY_ESCAPE)
         local cancel = pressed and not escapeDown
         escapeDown = pressed
-        local loading = IsInLoading()
-        if loading ~= wasLoading then
-            wasLoading = loading
-            nextIndicatorCheck = 0
-            if not bridgeInstalled then publishLoading(loading) end
-        end
-        if not loading then return end
-        local native = PanopticonNative
-        if not native or not native.GetLoadingIndicator or not native.HideLoadingDialog then return end
-        local now = SysTime()
-        if now >= nextIndicatorCheck then
-            hideIndicator = native.GetLoadingIndicator() == false
-            nextIndicatorCheck = now + 0.25
-        end
-        if not hideIndicator then return end
         native.HideLoadingDialog()
         if cancel then
             if type(CancelLoading) == "function" then

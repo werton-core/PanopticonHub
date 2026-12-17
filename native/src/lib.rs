@@ -120,8 +120,8 @@ unsafe extern "C" fn directory_web(lua: Lua) -> c_int {
 
 unsafe extern "C" fn hide_loading_dialog(lua: Lua) -> c_int {
     let Some(api) = LuaApi::get() else { return 0 };
-    let hidden = unsafe { api.game_flag(lua, c"IsInLoading") } == Some(true)
-        && loading_dialog::hide();
+    let loading = unsafe { api.game_flag(lua, c"IsInLoading") } == Some(true);
+    let hidden = loading_dialog::update(loading);
     unsafe { (api.push_boolean)(lua, i32::from(hidden)) };
     1
 }

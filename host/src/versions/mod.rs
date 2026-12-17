@@ -130,7 +130,7 @@ pub fn lock() -> Result<File, String> {
 
 fn preferences() -> Option<Preferences> {
     let file = File::open(local("game-version.json").ok()?).ok()?;
-    serde_json::from_reader(file.take(32 * 1024)).ok()
+    serde_json::from_reader(BufReader::new(file.take(32 * 1024))).ok()
 }
 
 fn installation() -> String {

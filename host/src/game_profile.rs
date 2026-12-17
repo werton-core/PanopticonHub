@@ -1,11 +1,7 @@
 use std::{
     fs, io,
-    os::windows::{
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::ExitStatusExt,
-    },
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
-    process::ExitStatus,
 };
 use windows_sys::Win32::{
     Foundation::{BOOL, HWND, LPARAM, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -257,15 +253,17 @@ pub struct Client {
     handle: OwnedHandle,
 }
 
+mod exit;
+
 impl Client {
-    pub fn wait(self) -> io::Result<ExitStatus> {
+    pub fn wait(self) -> Result<(), String> {
         let handle = self.handle.as_raw_handle();
-        crate::catalog::wait_for_client(self.pid, &self.handle)?;
+        crate::catalog::wait_for_client(self.pid, &self.handle).map_err(|e| e.to_string())?;
         let mut status = 0;
         if unsafe { GetExitCodeProcess(handle, &mut status) } == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(io::Error::last_os_error().to_string());
         }
-        Ok(ExitStatus::from_raw(status))
+        exit::check(status, || exit::fault_module(self.pid, &self.handle, status))
     }
 }
 

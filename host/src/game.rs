@@ -796,24 +796,25 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         };
         played = true;
         let _ = writeln!(std::io::stdout().lock(), "PID {}", client.pid);
-        let status = client.wait().map_err(|err| err.to_string())?;
-        if !status.success() && status.code() != Some(game_profile::CLOSED_FOR_UPDATE as i32) {
-            return Err(format!("Garry’s Mod завершился с ошибкой ({status})"));
+        client.wait()
+    })();
+    let cleanup = (|| {
+        wait_for_game_exit(game_root)?;
+        restore(&root, &journal, &settings, &session, played)?;
+        if managed && played {
+            game_profile::check_running_at(&stock.game_root)?;
+            crate::versions::profile::sync(&stock.game_root, game_root)?;
         }
         Ok(())
     })();
-    if let Err(cleanup) = wait_for_game_exit(game_root) {
-        return Err(match result {
-            Ok(()) => cleanup,
-            Err(error) => format!("{error}\n{cleanup}"),
-        });
+    session_result(result, cleanup)
+}
+
+fn session_result(game: Result<(), String>, cleanup: Result<(), String>) -> Result<(), String> {
+    match (game, cleanup) {
+        (Err(game), Err(cleanup)) => Err(format!("{game}\n{cleanup}")),
+        (game, cleanup) => game.and(cleanup),
     }
-    restore(&root, &journal, &settings, &session, played)?;
-    if managed && played {
-        game_profile::check_running_at(&stock.game_root)?;
-        crate::versions::profile::sync(&stock.game_root, game_root)?;
-    }
-    result
 }
 
 fn migrate_settings_if_missing(live: &Path, legacy: &Path) -> Result<(), String> {
@@ -921,6 +922,19 @@ fn read_launch_reply(output: &mut impl BufRead, on_status: &mut dyn FnMut(&str))
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_and_cleanup_errors_are_both_preserved() {
+        let failed = || Err("Сбой игры.".to_owned());
+        let missing = || Err("Не удалось восстановить меню.".to_owned());
+        assert_eq!(session_result(Ok(()), Ok(())), Ok(()));
+        assert_eq!(session_result(failed(), Ok(())), failed());
+        assert_eq!(session_result(Ok(()), missing()), missing());
+        assert_eq!(
+            session_result(failed(), missing()).unwrap_err(),
+            "Сбой игры.\nНе удалось восстановить меню."
+        );
+    }
 
     #[test]
     fn loading_screen_opt_out_reaches_the_game_worker() {

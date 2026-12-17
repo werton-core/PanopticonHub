@@ -9,7 +9,7 @@ use hub_backend::steam;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom},
+    io::{BufReader, Read, Seek, SeekFrom},
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         process::CommandExt,
@@ -473,7 +473,7 @@ fn recover_locked(steam: &Path) -> Result<(), String> {
         return Ok(());
     }
     let file = File::open(&path).map_err(|e| e.to_string())?;
-    let batch: Batch = serde_json::from_reader(file.take(8192))
+    let batch: Batch = serde_json::from_reader(BufReader::new(file.take(8192)))
         .map_err(|_| format!("Не удалось прочитать запись загрузки {}.", path.display()))?;
     let value = batch.filter()?;
     if !batch.finished(steam)? {

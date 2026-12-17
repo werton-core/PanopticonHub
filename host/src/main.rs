@@ -516,8 +516,9 @@ fn actor(
                 // Повторное событие разрешает отложенному автообновлению продолжиться
                 // после восстановления меню, даже если PID уже исчез при опросе.
                 sync_game_pid(&mut backend, None, true);
-                if let Err(error) = &result {
-                    last_exit_error = Some(error.clone());
+                // Пока WebView закрыто, сохраняем результат только последнего сеанса.
+                last_exit_error = result.as_ref().err().cloned();
+                if last_exit_error.is_some() {
                     backend.emit_event("gameExitError", Value::Null);
                 }
                 if let Some(id) = waiting_for_cleanup.take() {
@@ -703,12 +704,14 @@ fn actor(
             "designLoad" if args.as_array().is_some_and(Vec::is_empty) =>
                 design::load().map(|profile| Some(json!(profile))),
             "designGameViewport" if args.as_array().is_some_and(Vec::is_empty) => {
-                let viewport = backend.installed_game_path().ok().flatten().and_then(|root| {
-                    let pid = backend.invoke("getGmodPid", &json!([]))
-                        .ok().flatten().and_then(|value| value.as_u64())
-                        .and_then(|pid| u32::try_from(pid).ok());
-                    game::viewport(&versions::managed_path().unwrap_or(root), pid)
-                });
+                let viewport = versions::managed_path()
+                    .or_else(|| backend.installed_game_path().ok().flatten())
+                    .and_then(|root| {
+                        let pid = backend.invoke("getGmodPid", &json!([]))
+                            .ok().flatten().and_then(|value| value.as_u64())
+                            .and_then(|pid| u32::try_from(pid).ok());
+                        game::viewport(&root, pid)
+                    });
                 Ok(Some(json!(viewport)))
             }
             "designDraft" if args.as_array().is_some_and(|args| args.len() == 1) => {

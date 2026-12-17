@@ -751,7 +751,13 @@ function hub.OpenURL(url)
     end
     settingsError("Не удалось открыть эту ссылку.")
 end
+local quitDeadline, quitSent
 local function quitGame()
+    if quitSent then return end
+    quitSent = true
+    -- После QuitNoConfirm движок может обработать ещё один кадр меню.
+    -- Больше не опрашиваем его и не запускаем сброс протокола повторно.
+    timer.Remove("PanopticonHub.Loading")
     if timer.Exists("PanopticonHub.SaveSettings") then
         timer.Remove("PanopticonHub.SaveSettings")
         if native and native.SaveEngineConfig then native.SaveEngineConfig(videoSavePending) end
@@ -761,6 +767,7 @@ local function quitGame()
     RunGameUICommand("QuitNoConfirm")
 end
 function hub.Quit()
+    if quitSent or quitDeadline or quitAfterReset then return end
     connection.Cancel()
     stopVoiceTest("idle")
     if timer.Exists("PanopticonHub.DeferredReset") then
@@ -768,7 +775,15 @@ function hub.Quit()
         if IsInGame() then RunGameUICommand("Disconnect") end
         return
     end
-    quitGame()
+    -- Сначала даём движку закончить отключение и освободить ресурсы сервера.
+    -- В главном меню выход остаётся немедленным.
+    if IsInGame() or IsInLoading() or not connection.Settled() then
+        quitDeadline = SysTime() + 3
+        connection.Cleanup()
+        if IsInGame() or IsInLoading() then RunGameUICommand("Disconnect") end
+    else
+        quitGame()
+    end
 end
 local function finishDeferredReset()
     if IsInGame() or IsInLoading() or connection.Busy() then return end
@@ -840,19 +855,22 @@ function hub.ResetAllSettings()
 end
 local lastWindowMediaVisible
 local lastWindowMediaCheck
+local nextWindowCheck = 0
 local function publishWindowMediaVisibility(force)
     if not native or not native.WindowMediaVisible then return end
     local now = SysTime()
     local resumed = lastWindowMediaCheck ~= nil and now - lastWindowMediaCheck > 0.75
     lastWindowMediaCheck = now
     local visible = native.WindowMediaVisible()
+    if native.ApplyWindowIdentity and visible and (force or resumed or not lastWindowMediaVisible or now >= nextWindowCheck) then
+        nextWindowCheck = now + (native.ApplyWindowIdentity() and 5 or 1)
+    end
     if isbool(visible) and (force or (visible and resumed) or visible ~= lastWindowMediaVisible) then
         lastWindowMediaVisible = visible
         call("PTHubGameMediaWake", visible, visible and resumed)
     end
 end
 function hub.Ready()
-    if native and native.ApplyWindowIdentity then native.ApplyWindowIdentity() end
     publishWindowMediaVisibility(true)
     hub.ApplyHubLanguage()
     hub.RequestInGame()
@@ -908,7 +926,11 @@ timer.Create("PanopticonHub.Loading", 0.15, 0, function()
     publishWindowMediaVisibility(false)
     connection.Poll()
     local inGame, loading = gameState()
-    if (lastInGame or lastLoading) and not inGame and not loading then connection.Cleanup() end
+    if not quitDeadline and (lastInGame or lastLoading) and not inGame and not loading then connection.Cleanup() end
+    if quitDeadline and ((not inGame and not loading and connection.Settled()) or SysTime() >= quitDeadline) then
+        quitGame()
+        return
+    end
     if inGame ~= lastInGame then
         lastInGame = inGame
         call("SetInGame", inGame)
@@ -924,9 +946,6 @@ timer.Create("PanopticonHub.Loading", 0.15, 0, function()
         call("PTHubReconnect", nextReconnect)
     end
 end)
-if native and native.ApplyWindowIdentity then
-    timer.Create("PanopticonHub.WindowIdentity", 1, 0, native.ApplyWindowIdentity)
-end
 concommand.Add("panopticon_hub_menu", function()
     if IsValid(pnlMainMenu) and IsValid(pnlMainMenu.HTML) then pnlMainMenu.HTML:OpenURL("asset://garrysmod/html/menu.html") gui.ActivateGameUI() end
 end)

@@ -289,13 +289,16 @@ impl Backend {
     }
 
     fn game_path_in(&self, steam: &Path) -> Result<Option<PathBuf>, String> {
-        Ok(self
+        let configured = self
             .store
             .get("gmodPath")
             .and_then(Value::as_str)
             .map(PathBuf::from)
-            .filter(|p| steam::is_game_directory(p))
-            .or(steam::find_game(steam)?))
+            .filter(|p| steam::is_game_directory(p));
+        match configured {
+            Some(root) => Ok(Some(root)),
+            None => steam::find_game(steam),
+        }
     }
 
     pub fn launch_request(&self) -> Result<LaunchRequest, String> {
@@ -450,6 +453,26 @@ mod tests {
             Backend::at(path.clone(), move |event| out.lock().unwrap().push(event)).unwrap();
         (backend, events, path)
     }
+    #[test]
+    fn configured_game_skips_library_scan_until_it_disappears() {
+        let (mut backend, _, path) = backend();
+        let temp = tempfile::tempdir().unwrap();
+        let steam = temp.path();
+        let game = steam.join("selected");
+        std::fs::create_dir(steam.join("steamapps")).unwrap();
+        std::fs::create_dir_all(game.join("garrysmod")).unwrap();
+        std::fs::write(game.join("gmod.exe"), []).unwrap();
+        backend.store.set("gmodPath", json!(&game)).unwrap();
+        let vdf = steam.join("steamapps/libraryfolders.vdf");
+        std::fs::write(&vdf, r#""libraryfolders" { "0" "relative" }"#).unwrap();
+        assert_eq!(backend.game_path_in(steam).unwrap(), Some(game.clone()));
+        std::fs::remove_file(game.join("gmod.exe")).unwrap();
+        assert!(backend.game_path_in(steam).is_err());
+        std::fs::remove_file(vdf).unwrap();
+        assert_eq!(backend.game_path_in(steam).unwrap(), None);
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn undefined_pid_is_distinct_from_null() {
         let (mut backend, events, path) = backend();

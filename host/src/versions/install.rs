@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, Write},
+    io::{BufReader, Read, Seek, Write},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -41,7 +41,8 @@ fn read_record<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Option
     if file.metadata().ok()?.len() > MAX_RECEIPT {
         return None;
     }
-    serde_json::from_reader(file.take(MAX_RECEIPT)).ok()
+    // В квитанции тысячи записей. Даже чтение одного заголовка проходит весь JSON.
+    serde_json::from_reader(BufReader::new(file.take(MAX_RECEIPT))).ok()
 }
 
 pub fn installed(dir: &Path, release: Release) -> bool {

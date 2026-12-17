@@ -11,6 +11,7 @@ function module.New(api)
     end
     function state.Cleanup() cleanupAt = api.now() end
     function state.Busy() return pending ~= nil end
+    function state.Settled() return not pending and not cleanupAt end
     function state.Cancel()
         if not pending then return end
         api.cancel()

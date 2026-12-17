@@ -743,6 +743,20 @@
         scheduleGeometry();
     }
 
+    function onHubMutation(changes) {
+        // Счётчики и текст загрузки могут менять ширину. Для этого достаточно
+        // пересчитать координаты перемещённых элементов, не применяя тему заново.
+        for (const change of changes) {
+            if (change.type === 'attributes') {
+                if (change.target.matches('.topbar .settings')) return scheduleLive();
+            } else if (change.type === 'childList') {
+                for (const node of change.addedNodes) if (node.nodeType === 1) return scheduleLive();
+                for (const node of change.removedNodes) if (node.nodeType === 1) return scheduleLive();
+            }
+        }
+        scheduleGeometry();
+    }
+
     function notice(key, error = false, detail) {
         status = key ? {key, error, detail} : null;
         if (editor?.open) renderNotice();
@@ -2105,7 +2119,7 @@
     function start() {
         root = document.getElementById('root');
         if (!root || !window.electron) return;
-        new MutationObserver(scheduleLive).observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['disabled']});
+        new MutationObserver(onHubMutation).observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['disabled']});
         new MutationObserver(scheduleLive).observe(document.documentElement, {attributes: true, attributeFilter: ['lang']});
         root.addEventListener('load', event => {
             if (event.target.matches?.('.brand-logo, .dlp-start-logo')) scheduleGeometry();
