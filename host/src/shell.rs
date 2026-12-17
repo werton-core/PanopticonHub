@@ -18,18 +18,23 @@ pub fn round_window_corners(window: isize) {
 
 pub fn clip_window_corners(window: isize, width: u32, height: u32, scale: f64, maximized: bool) {
     use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+    if maximized {
+        clear_window_corners(window);
+        return;
+    }
     let window = window as _;
     unsafe {
-        if maximized {
-            SetWindowRgn(window, ptr::null_mut(), 1);
-            return;
-        }
         let diameter = (16.0 * scale).round() as i32;
         let region = CreateRoundRectRgn(0, 0, width as i32 + 1, height as i32 + 1, diameter, diameter);
         if !region.is_null() && SetWindowRgn(window, region, 1) == 0 {
             DeleteObject(region);
         }
     }
+}
+
+pub fn clear_window_corners(window: isize) {
+    use windows_sys::Win32::Graphics::Gdi::SetWindowRgn;
+    unsafe { SetWindowRgn(window as _, ptr::null_mut(), 1); }
 }
 fn wide(s:&OsStr)->Vec<u16>{s.encode_wide().chain([0]).collect()}
 pub fn open(target:&OsStr)->Result<(),String>{unsafe{

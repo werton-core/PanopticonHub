@@ -131,37 +131,47 @@ function hub.SelectDirectory(project, region, category)
     showSelection(scanStatus())
     call("PTHubRefresh")
 end
-function hub.ScanServers(token, requestId)
+function hub.CancelServerScan()
+    scan = scan + 1
+end
+function hub.ScanServers(token, requestId, quiet)
     if not isstring(token) or #token > 80 or not token:match("^[%w%-]+$") then return end
     scan = scan + 1
     local activeScan = scan
     local category = selection.category
     local categoryCode = selection.project == "panopticon" and category == "game" and "g" or categoryCodes[category]
     local function active() return scan == activeScan end
-    local function complete(servers, status)
+    local function publish(servers, status, partial)
         if not active() then return end
         serversByAddress = {}
+        local rows = {}
         for _, server in ipairs(servers) do
             if validAddress(server.address) then
                 server.project = server.project or selection.project
                 if category ~= "recent" then server.region = selection.region end
                 serversByAddress[server.address] = server
-                call("AddServer", token, requestId, server.ping or 0, server.name, "", server.map or "",
+                rows[#rows + 1] = {token, requestId, server.ping or 0, server.name, "", server.map or "",
                     server.players or "—", server.maxplayers or "—", 0, server.password == true, 0, server.address, "",
                     "0", false, tostring(VERSION), serverlist.IsServerFavorite(server.address), "", categoryCode,
-                    server.connectable ~= false, server.online == false, server.visited or 0)
+                    server.connectable ~= false, server.online == false, server.visited or 0}
             end
         end
-        showSelection(status)
-        call("FinishedServers", token)
+        if not partial then showSelection(status) end
+        call("PTHubServerBatch", token, rows, partial == true)
     end
-    showSelection(scanStatus())
+    local function complete(servers, status)
+        publish(servers, status, false)
+    end
+    local function preview(servers)
+        publish(servers, nil, true)
+    end
+    if not quiet then showSelection(scanStatus()) end
     if category == "favorite" then
         favorites.Get(directory, selection.project, selection.region, complete, active)
     elseif category == "recent" then
         recent.Get(directory, complete, active)
     else
-        directory.GetServers(selection.project, selection.region, category, complete, active)
+        directory.GetServers(selection.project, selection.region, category, complete, active, quiet ~= true and preview)
     end
 end
 

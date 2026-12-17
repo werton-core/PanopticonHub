@@ -10,12 +10,16 @@ Werton develops and releases Panopticon Hub independently of the Shinri Trial te
 
 ### Install and play
 
-1. Install Garry’s Mod through Steam on 64-bit Windows. Hub supports the standard branch (`public`) and the **x86-64** beta. To change branches, use **Library → Garry’s Mod → Properties → Betas** and wait for Steam to finish downloading. The launcher window uses the Microsoft Edge WebView2 Runtime.
+1. Install Garry’s Mod through Steam on 64-bit Windows. The standard branch (`public`) and the **x86-64** beta are supported as sources. Let Steam finish any active downloads. Hub requires the Microsoft Edge WebView2 Runtime.
 2. Download **PanopticonHubSetup.exe** from the [latest GitHub release](https://github.com/werton-core/PanopticonHub/releases/latest) and run the installer.
-3. With Steam open and signed in, start **Panopticon Hub**. Follow the first-run prompts and choose whether to prepare the optional Panopticon Trial Workshop collection. Use **Play** to start the game.
+3. Keep Steam open and signed in. Start **Panopticon Hub**, select **Standard x64** or **x86-64 · 10260**, then choose your theme and optional Panopticon Trial Workshop content. Use **Play** to start the game.
 4. Open the server browser in the game menu to choose a community, region, and server.
 
-Hub automatically detects the installed branch. By default, it starts the 64-bit game directly with Steam open. In **Through Steam** mode, choose the 64-bit launch option if Steam prompts you. The custom menu applies for that session, and Hub restores the original menu files when the game closes.
+Change the version from the menu next to **Play**. Hub asks you to confirm your choice after an update to Hub or the installed Steam build. **Standard x64** follows the public branch by default. Turn off game updates in Hub to keep the current build. **x86-64** stays on build **10260** from December 10, 2026. These preferences only control what Hub launches. Steam keeps its own branch and update settings.
+
+Hub uses the public Steam installation directly when possible. For a separate build, choose a folder on the same drive to share matching large files. You can also supply an existing game folder, depot folder or ZIP. Hub checks the files against the selected build and requests missing files through the running Steam client. If a depot is unavailable, supply the missing files locally and retry. Hub never asks for Steam credentials.
+
+Separate builds always start directly. The Steam installation also supports **Through Steam** mode. Choose the 64-bit option if prompted. Hub restores the original menu files when the game closes.
 
 The Hub window can be resized by its edges and corners; the normal size and position are restored on the next start. **F11** switches the Hub window itself to fullscreen, and **Esc** returns it to the normal size when no dialog needs that key. The animated background is controlled under **Settings → Interface**.
 
@@ -35,7 +39,7 @@ Select the brush beside Settings to open **Appearance**. Change the accent, wind
 
 ### Network
 
-Hub polls Panopticon servers for player counts, reads public Shinri Trial server and player-count data, and checks GitHub Releases according to the selected update mode. Steam handles game and Workshop downloads. Garry’s Mod connects directly to the selected server. Website and social links open when selected.
+Hub polls Panopticon servers for player counts and checks GitHub Releases according to your preferences. The in-game Shinri Trial browser gets addresses and group order from the regional public API. If it is unavailable, Hub can use a mirror, fetch the same API in an isolated WebView2 session or reuse cached addresses. The game queries the selected group directly for ping, map and player count. Steam handles game and Workshop downloads. Website and social links open when selected.
 
 ### Build
 
@@ -68,12 +72,16 @@ Werton разрабатывает и выпускает Panopticon Hub неза�
 
 ### Установка и запуск
 
-1. Установите Garry’s Mod через Steam на 64-битной Windows. Hub поддерживает стандартную общедоступную версию (`public`) и бету **x86-64**. Если меняете ветку в разделе **Библиотека → Garry’s Mod → Свойства → Бета-версии**, дождитесь окончания загрузки. Для окна лаунчера требуется Microsoft Edge WebView2 Runtime.
+1. Установите Garry’s Mod через Steam на 64-битной Windows. Подойдёт стандартная ветка (`public`) или бета **x86-64**. Дождитесь окончания загрузки игры. Для окна лаунчера требуется Microsoft Edge WebView2 Runtime.
 2. Скачайте **PanopticonHubSetup.exe** из [последнего релиза на GitHub](https://github.com/werton-core/PanopticonHub/releases/latest) и запустите установщик.
-3. Войдите в Steam и откройте **Panopticon Hub**. При первом запуске можно выбрать тему и решить, скачивать ли коллекцию Panopticon Trial из Steam Workshop. Кнопка **Играть** запускает Garry’s Mod.
+3. Войдите в Steam и откройте **Panopticon Hub**. Выберите **Стандартная x64** или **x86-64 · 10260**, затем настройте оформление и решите, скачивать ли коллекцию Panopticon Trial из Steam Workshop. Кнопка **Играть** запускает Garry’s Mod.
 4. В игровом меню откройте каталог, выберите проект, регион и сервер. Часто используемые серверы можно добавить в избранное.
 
-Hub автоматически определяет установленную ветку. По умолчанию он запускает 64-битный Garry’s Mod напрямую. Оставьте Steam открытым. В режиме **Через Steam** выберите 64-битный вариант запуска, если Steam предложит выбор. Меню Hub действует в течение сеанса. После выхода Hub восстанавливает исходные файлы меню. Выбор языка доступен в главном меню и по Esc. В настройках Workshop можно управлять подготовкой коллекции Panopticon Trial и ограничить подключаемые при запуске подписки коллекциями двух проектов.
+Сменить версию можно в меню рядом с кнопкой **Играть**. После обновления Hub или смены номера сборки в Steam лаунчер снова предложит подтвердить выбор. **Стандартная x64** по умолчанию обновляется. Чтобы остаться на выбранной сборке x64, отключите **Обновлять игру в Hub**. Для **x86-64** закреплена сборка **10260** от 10 декабря 2026 года. Переключатель действует только на игру, которую запускает Hub. Ветка и параметры обновления библиотеки Steam сохраняются.
+
+Если в Steam уже установлена стандартная x64 и обновления включены, Hub использует её напрямую. Для отдельной версии выберите папку на том же диске. Тогда совпадающие крупные файлы займут место один раз. Можно указать готовую папку игры, файлы депо или ZIP. Hub проверит файлы по списку выбранной сборки и запросит недостающие через открытый Steam. Если Steam не выдаёт депо, укажите папку или ZIP с недостающими файлами и повторите подготовку. Вводить пароль Steam в Hub не нужно.
+
+Отдельные сборки Hub запускает напрямую. Для игры из библиотеки доступен также режим **Через Steam**. Если Steam предложит выбор, укажите 64-битный вариант. После выхода Hub восстанавливает исходные файлы меню. Выбор языка доступен в главном меню и по Esc. В настройках Workshop можно управлять подготовкой коллекции Panopticon Trial и ограничить подключаемые при запуске подписки коллекциями двух проектов.
 
 Окно Hub меняет размер за края и углы. Нормальный размер и положение восстанавливаются при следующем запуске с учётом монитора и масштаба DPI. **F11** переводит само окно Hub в полноэкранный режим, **Esc** возвращает нормальный размер, если клавиша не нужна открытому диалогу. Анимацию фона можно отключить в разделе **Настройки → Интерфейс**.
 
@@ -109,7 +117,7 @@ Hub автоматически определяет установленную �
 
 ### Сетевое подключение
 
-Hub опрашивает серверы Panopticon для счётчиков онлайна и получает публичный каталог и онлайн Shinri Trial. Обращения к GitHub Releases зависят от режима обновлений. Steam скачивает игру и подписки Workshop. Garry’s Mod подключается к выбранному серверу напрямую. Сайты и социальные ссылки открываются по нажатию.
+Hub опрашивает серверы Panopticon для счётчиков онлайна и проверяет GitHub Releases в выбранном режиме обновлений. Адреса и порядок серверов Shinri Trial в игровом меню поступают из публичного API региона. Если он недоступен, Hub может обратиться к зеркалу, открыть тот же API в отдельном сеансе WebView2 или использовать сохранённые адреса. Пинг, карту и число игроков клиент запрашивает напрямую у серверов выбранной категории. Steam скачивает игру и подписки Workshop. Сайты и социальные ссылки открываются по нажатию.
 
 ### Сборка
 

@@ -1,6 +1,7 @@
 //! Порт публичных IPC-контрактов. Игровой запуск и системные окна исполняет GUI-хост.
 
 pub mod bindings;
+pub mod directory;
 mod http;
 pub mod steam;
 mod store;

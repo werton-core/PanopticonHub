@@ -448,6 +448,16 @@ fn private_settings() -> Result<PathBuf, String> {
     ordinary(&data, "PanopticonHub/game-data/drp.settings.txt")
 }
 
+pub fn recover_managed(game_root: &Path) -> Result<(), String> {
+    let root = ordinary(game_root, "garrysmod")?;
+    let journal = ordinary(&root, STATE)?;
+    if journal.exists() {
+        game_profile::check_running_at(game_root)?;
+        recover(&root, &journal, &private_settings()?)?;
+    }
+    Ok(())
+}
+
 fn stable_settings() -> Result<PathBuf, String> {
     let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Отсутствует LOCALAPPDATA")?);
     ordinary(&data, "PanopticonHubRenderLab/game-data/drp.settings.txt")
@@ -578,8 +588,13 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
     let LaunchOptions { workshop: plan, skip_loading_screen, launch_mode, display_mode, animated_background } =
         options.map_err(|err| format!("Не удалось прочитать параметры запуска: {err}"))?;
     check_cancel(&cancel)?;
-    let request = steam::inspect_launch(steam_root, game_root)?;
-    game_profile::check_running_at(game_root)?;
+    let _version_lock = crate::versions::lock()?;
+    let stock = steam::inspect_source(steam_root, game_root)?;
+    let request = crate::versions::resolve(&stock)?;
+    let managed = request.game_root != stock.game_root;
+    let launch_mode = if managed { LaunchMode::Direct } else { launch_mode };
+    game_profile::check_running_at(&stock.game_root)?;
+    let game_root = request.game_root.as_path();
     let root = ordinary(game_root, "garrysmod")?;
     let journal = ordinary(&root, STATE)?;
     let lock = ordinary(&root, ".panopticon-stock-session.lock")?;
@@ -596,6 +611,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
     recover(&root, &journal, &settings)?;
     recover(&root, &ordinary(&root, LEGACY_LAB_STATE)?, &settings)?;
     recover(&root, &ordinary(&root, LAB_STATE)?, &settings)?;
+    crate::versions::profile::sync(&stock.game_root, game_root)?;
     let cfg = ordinary(&root, "cfg")?;
     hub_backend::bindings::flush(&cfg)?;
 
@@ -687,7 +703,8 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         apply(&root, &session, &assets)?;
         apply_media(&root, &session.entries[assets.len()..], game_media)?;
         game_profile::check_running_at(game_root)?;
-        let refreshed = steam::inspect_launch(steam_root, game_root)?;
+        game_profile::check_running_at(&stock.game_root)?;
+        let refreshed = crate::versions::resolve(&steam::inspect_source(steam_root, &stock.game_root)?)?;
         if refreshed.branch != request.branch || refreshed.build_id != request.build_id
             || refreshed.executable != request.executable
         {
@@ -703,6 +720,8 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
             }
             Command::new(&request.executable)
                 .current_dir(game_root)
+                .env("SteamAppId", "4000")
+                .env("SteamGameId", "4000")
                 .arg("-steam")
                 .args(request.branch.game_arguments())
                 .args(["-novid", "-panopticon-hub-session"])
@@ -776,6 +795,10 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         });
     }
     restore(&root, &journal, &settings, &session, played)?;
+    if managed && played {
+        game_profile::check_running_at(&stock.game_root)?;
+        crate::versions::profile::sync(&stock.game_root, game_root)?;
+    }
     result
 }
 

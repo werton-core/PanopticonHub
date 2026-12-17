@@ -9,6 +9,11 @@
         directory = next;
         window.dispatchEvent(new Event('pt-directory-change'));
     };
+    window.PTHubScanTimedOut = function () {
+        if (directory.status === 'loading') {
+            window.PTHubProjectState({...directory, status: 'unavailable'});
+        }
+    };
 
     window.PTHubUseDirectory = function (React) {
         var state = React.useState(directory);
@@ -16,7 +21,16 @@
             function update() { state[1](directory); }
             window.addEventListener('pt-directory-change', update);
             update();
-            return function () { window.removeEventListener('pt-directory-change', update); };
+            var refresh = setInterval(function () {
+                if (!document.hidden && directory.project === 'shinri' && directory.status !== 'loading'
+                    && directory.category !== 'favorite' && directory.category !== 'recent'
+                    && window.PTHubRefresh) window.PTHubRefresh(true);
+            }, 30000);
+            return function () {
+                clearInterval(refresh);
+                window.removeEventListener('pt-directory-change', update);
+                if (window.PTHubCancelScan) window.PTHubCancelScan();
+            };
         }, []);
         return state[0];
     };

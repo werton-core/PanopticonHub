@@ -37,7 +37,8 @@
 
 .pt-menu-backdrop[hidden],
 .pt-menu-backdrop[data-settings=true] > .st-menu__bg,
-.pt-menu-backdrop[data-settings=false] > .pt-menu-backdrop__settings { display: none; }
+.pt-menu-backdrop[data-settings=false] > .pt-menu-backdrop__settings,
+.pt-menu-backdrop > .pt-design-backdrop--ready + .pt-menu-backdrop__settings { display: none; }
 
 .pt-menu-backdrop__settings {
     display: block;
@@ -135,6 +136,12 @@ body > .pt-design-backdrop .pt-design-stock-chooser img:not(:first-child) { visi
     100% { opacity: 1; transform: scale(1.03); }
 }
 
+.pt-game-media-paused .server-browser .pt-design-stock-chooser img,
+.pt-loading .server-browser .pt-design-stock-chooser img,
+.pt-design-backdrop--ready .pt-design-stock-chooser img {
+    animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .server-browser .pt-design-stock-chooser img { animation: none; }
     .server-browser .pt-design-stock-chooser img:not(:first-child) { display: none; }
@@ -150,7 +157,7 @@ body > .pt-design-backdrop .pt-design-stock-chooser img:not(:first-child) { visi
     background: linear-gradient(0deg, #000a, #0002 46%, #0004 72%, #0007);
 }
 
-/* Filter the media directly so CEF can blur both images and video over the native menu. */
+/* CEF размывает кадр самого фона, чтобы содержимое меню не попадало под фильтр. */
 .server-browser > .pt-design-backdrop .pt-design-backdrop__media {
     filter: var(--pt-design-media-filter, saturate(100%)) blur(8px);
     transform: scale(1.05);

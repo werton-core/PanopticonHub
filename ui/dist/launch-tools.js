@@ -32,10 +32,9 @@
             saving: 'Сохраняем настройки…',
             loadError: 'Не удалось загрузить настройки запуска. Повторите попытку.',
             saveError: 'Не удалось сохранить настройки запуска. Повторите попытку.',
-            betaTitle: 'Версия игры',
-            betaText: 'Hub автоматически определяет установленную ветку Garry’s Mod. Поддерживаются стандартная общедоступная версия и бета x86-64. После смены ветки в Steam дождитесь завершения загрузки.',
-            betaOpen: 'Открыть бета-версии в Steam',
-            betaError: 'Не удалось открыть Steam. Откройте свойства игры вручную.',
+            version: 'Версия Garry’s Mod',
+            managed: 'Отдельную сборку Hub запускает напрямую. Оставьте Steam открытым.',
+            preparingVersion: 'Проверяем версию игры',
             timeoutTitle: 'Игра не запустилась',
             timeoutText: 'Garry’s Mod не открыл окно за 60 секунд. Проверьте загрузки в Steam и повторите запуск.',
             timeoutSteam: 'Garry’s Mod не открыл окно за 60 секунд. Если Steam ждёт выбора варианта запуска, выберите 64-битный. Если игра обновляется, дождитесь окончания загрузки.',
@@ -76,10 +75,9 @@
             saving: 'Saving settings…',
             loadError: 'Could not load the launch settings. Try again.',
             saveError: 'Could not save the launch settings. Try again.',
-            betaTitle: 'Game version',
-            betaText: 'Hub automatically detects the installed Garry’s Mod branch. It supports the standard branch (public) and the x86-64 beta. After switching branches in Steam, wait for the download to finish.',
-            betaOpen: 'Open betas in Steam',
-            betaError: 'Could not open Steam. Open the game properties manually.',
+            version: 'Garry’s Mod version',
+            managed: 'Hub starts a separate build directly. Keep Steam open.',
+            preparingVersion: 'Checking game version',
             timeoutTitle: 'The game did not start',
             timeoutText: 'Garry’s Mod did not open a window within 60 seconds. Check your Steam downloads and try again.',
             timeoutSteam: 'Garry’s Mod did not open a window within 60 seconds. If Steam is waiting for a launch option, choose 64-bit. If the game is updating, wait for the download to finish.',
@@ -120,10 +118,9 @@
             saving: 'Enregistrement des paramètres…',
             loadError: 'Impossible de charger les paramètres de lancement. Réessayez.',
             saveError: 'Impossible d’enregistrer les paramètres de lancement. Réessayez.',
-            betaTitle: 'Version du jeu',
-            betaText: 'Hub détecte automatiquement la branche installée de Garry’s Mod. Il prend en charge la branche standard (public) et la bêta x86-64. Après un changement de branche dans Steam, attendez la fin du téléchargement.',
-            betaOpen: 'Ouvrir les bêtas dans Steam',
-            betaError: 'Impossible d’ouvrir Steam. Ouvrez manuellement les propriétés du jeu.',
+            version: 'Version de Garry’s Mod',
+            managed: 'Hub lance les versions séparées directement. Laissez Steam ouvert.',
+            preparingVersion: 'Vérification de la version du jeu',
             timeoutTitle: 'Le jeu ne démarre pas',
             timeoutText: 'Garry’s Mod n’a pas ouvert de fenêtre en 60 secondes. Vérifiez vos téléchargements dans Steam et réessayez.',
             timeoutSteam: 'Garry’s Mod n’a pas ouvert de fenêtre en 60 secondes. Si Steam attend un choix, sélectionnez l’option 64 bits. Si le jeu se met à jour, attendez la fin du téléchargement.',
@@ -144,10 +141,11 @@
         shortcut: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 12v4M10 14h4"/>',
         updates: '<path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/>',
         settings: '<path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h10M18 17h2"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="17" r="2"/>',
+        version: '<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
         arrow: '<path d="m9 6 6 6-6 6"/>',
     };
 
-    const namedPhases = new Set(['checkingSteam', 'checkingContent', 'preparingFiles', 'startingSteam', 'startingGame', 'waitingGame']);
+    const namedPhases = new Set(['checkingSteam', 'preparingVersion', 'checkingContent', 'preparingFiles', 'startingSteam', 'startingGame', 'waitingGame']);
 
     function labels(lang = document.documentElement.lang) {
         return copy[lang.toLowerCase().split('-')[0]] || copy.en;
@@ -261,24 +259,12 @@
         const displays = choices(text, text.display, 'pt-launch-display', ['profile', 'fullscreen']);
         const options = modes.inputs.concat(displays.inputs);
 
-        const guide = block(text.betaTitle);
-        const tips = element('div', 'pt-launch-guide');
-        tips.append(element('p', 'pt-launch-copy', text.betaText));
-        const openBeta = button(text.betaOpen);
-        openBeta.addEventListener('click', async () => {
-            openBeta.disabled = true;
-            statusText(view.status);
-            try {
-                await native.invoke('openBetaSettings');
-            } catch (_) {
-                statusText(view.status, text.betaError, true);
-            } finally {
-                openBeta.disabled = false;
-            }
+        const change = button(text.version);
+        change.addEventListener('click', () => {
+            view.dialog.close();
+            window.panopticonSelectVersion();
         });
-        tips.append(openBeta);
-        guide.body.append(tips);
-        view.body.append(modes.section, displays.section, guide.section, view.status);
+        view.body.append(change, modes.section, displays.section, view.status);
 
         const actions = element('footer', 'pt-launch-footer');
         const cancel = button(text.cancel);
@@ -287,22 +273,29 @@
         actions.append(cancel, save);
         view.dialog.append(actions);
 
-        let loaded = false;
+        let loaded = false, managed = false;
+        function enableOptions() {
+            options.forEach(input => { input.disabled = managed && input.value === 'steam'; });
+            change.disabled = false;
+        }
         async function loadMode() {
             save.disabled = true;
             options.forEach(input => { input.disabled = true; });
             statusText(view.status, text.loading);
             try {
-                const [mode, display] = await Promise.all([
+                const [mode, display, version] = await Promise.all([
                     native.invoke('getLaunchMode'),
                     native.invoke('getGameDisplayMode'),
+                    native.invoke('getGameVersion').catch(() => undefined),
                 ]);
                 if (mode !== 'steam' && mode !== 'direct') throw new Error('Invalid launch mode');
                 if (display !== 'profile' && display !== 'fullscreen') throw new Error('Invalid display mode');
                 loaded = true;
-                modes.inputs.forEach(input => { input.checked = input.value === mode; });
+                managed = Boolean(version?.managed);
+                modes.inputs.forEach(input => { input.checked = input.value === (managed ? 'direct' : mode); });
+                if (managed) modes.inputs[0].closest('label').querySelector('.st-set-desc').textContent = text.managed;
                 displays.inputs.forEach(input => { input.checked = input.value === display; });
-                options.forEach(input => { input.disabled = false; });
+                enableOptions();
                 statusText(view.status);
             } catch (_) {
                 statusText(view.status, text.loadError, true);
@@ -320,17 +313,17 @@
             const display = displays.inputs.find(input => input.checked);
             if (!mode || !display) return;
             view.dialog.setAttribute('aria-busy', 'true');
-            view.close.disabled = cancel.disabled = save.disabled = true;
+            change.disabled = view.close.disabled = cancel.disabled = save.disabled = true;
             options.forEach(input => { input.disabled = true; });
             statusText(view.status, text.saving);
             try {
-                await native.invoke('setLaunchMode', mode.value);
+                if (!managed) await native.invoke('setLaunchMode', mode.value);
                 await native.invoke('setGameDisplayMode', display.value);
                 view.dialog.close();
             } catch (_) {
                 statusText(view.status, text.saveError, true);
                 view.close.disabled = cancel.disabled = save.disabled = false;
-                options.forEach(input => { input.disabled = false; });
+                enableOptions();
                 save.focus({preventScroll: true});
             } finally {
                 view.dialog.removeAttribute('aria-busy');
@@ -370,6 +363,10 @@
                     shortcut.focus({preventScroll: true});
                 }
             }
+        });
+        item('version', () => {
+            view.dialog.close();
+            window.panopticonSelectVersion();
         });
         item('updates', () => {
             view.dialog.close();
@@ -425,9 +422,11 @@
 
     window.PTHubLaunchTools = {
         labels,
+        controls: {element, createDialog, block, button, statusText, choices},
         showMenu,
         phaseLabel(state, lang) {
             const detail = state?.detail || state?.phase;
+            if (detail === 'preparingVersion' && state.version) return window.panopticonVersionProgress?.(state.version, lang) || labels(lang)[detail];
             return namedPhases.has(detail) ? labels(lang)[detail] : undefined;
         },
     };

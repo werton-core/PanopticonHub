@@ -4,10 +4,13 @@
     const native = window.electron;
     if (!native) return;
     let fullscreen = false;
+    let endResize;
 
     function setWindowMode(isFullscreen, isMaximized) {
         fullscreen = isFullscreen === true;
-        document.documentElement.classList.toggle('pt-window-fixed-mode', fullscreen || isMaximized === true);
+        const fixed = fullscreen || isMaximized === true;
+        if (fixed) endResize?.();
+        document.documentElement.classList.toggle('pt-window-fixed-mode', fixed);
     }
 
     window.__ptSetWindowMode = setWindowMode;
@@ -36,38 +39,54 @@
             handle.dataset.edge = edge;
             handle.style.cssText = 'position: fixed; z-index: 2147483000; ' + style;
             handle.addEventListener('pointerdown', event => {
-                if (!event.isPrimary || event.button !== 0) return;
+                if (!event.isPrimary || event.button !== 0 || endResize) return;
                 event.preventDefault();
-                handle.setPointerCapture(event.pointerId);
+                const pointerId = event.pointerId;
+                handle.setPointerCapture(pointerId);
                 const startX = event.screenX;
                 const startY = event.screenY;
+                const horizontal = edge.includes('e') || edge.includes('w');
+                const vertical = edge.includes('n') || edge.includes('s');
                 let frame = 0;
-                let last;
-                function move() {
+                let x = 0;
+                let y = 0;
+                let sentX = 0;
+                let sentY = 0;
+                function flush() {
                     frame = 0;
-                    if (!last) return;
-                    native.send('window-control', 'resize-move',
-                        Math.round(last.screenX - startX), Math.round(last.screenY - startY));
+                    if (x === sentX && y === sentY) return;
+                    sentX = x;
+                    sentY = y;
+                    native.send('window-control', 'resize-move', x, y);
+                }
+                function read(pointer) {
+                    x = horizontal ? Math.round(pointer.screenX - startX) : 0;
+                    y = vertical ? Math.round(pointer.screenY - startY) : 0;
                 }
                 function update(pointer) {
-                    last = pointer;
-                    if (!frame) frame = requestAnimationFrame(move);
+                    if (pointer.pointerId !== pointerId) return;
+                    read(pointer);
+                    if (!frame && (x !== sentX || y !== sentY)) frame = requestAnimationFrame(flush);
                 }
+                const finishEvents = ['pointerup', 'pointercancel', 'lostpointercapture'];
+                const blur = () => finish();
                 function finish(pointer) {
+                    if (pointer && pointer.pointerId !== pointerId) return;
+                    endResize = undefined;
                     handle.removeEventListener('pointermove', update);
-                    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-                        handle.removeEventListener(name, finish);
-                    }
+                    for (const name of finishEvents) handle.removeEventListener(name, finish);
+                    window.removeEventListener('blur', blur);
                     if (frame) cancelAnimationFrame(frame);
-                    if (pointer.type === 'pointerup') last = pointer;
-                    move();
+                    if (pointer?.type === 'pointerup') read(pointer);
+                    flush();
                     native.send('window-control', 'resize-end');
+                    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
                 }
+                endResize = finish;
                 native.send('window-control', 'resize-start', edge);
                 handle.addEventListener('pointermove', update);
-                for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-                    handle.addEventListener(name, finish);
-                }
+                for (const name of finishEvents) handle.addEventListener(name, finish);
+                window.addEventListener('blur', blur, {once: true});
             });
             host.append(handle);
         }

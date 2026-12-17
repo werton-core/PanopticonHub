@@ -104,7 +104,18 @@ unsafe extern "C" fn directory_plan(lua: Lua) -> c_int {
     let (Some(project), Some(region), Some(category)) = (read(1), read(2), read(3)) else {
         return 0;
     };
-    unsafe { api.json(lua, directory::plan(&project, &region, &category)) }
+    unsafe { api.json(lua, hub_backend::directory::plan(&project, &region, &category)) }
+}
+
+unsafe extern "C" fn directory_web(lua: Lua) -> c_int {
+    let Some(api) = LuaApi::get() else { return 0 };
+    let mut length = 0;
+    let value = unsafe { (api.read_string)(lua, 1, &mut length) };
+    if value.is_null() || length > 6 { return 0; }
+    let bytes = unsafe { std::slice::from_raw_parts(value.cast::<u8>(), length) };
+    let Ok(region) = std::str::from_utf8(bytes) else { return 0 };
+    let request = unsafe { (api.read_boolean)(lua, 2) } != 0;
+    unsafe { api.json(lua, directory::web(region, request)) }
 }
 
 unsafe extern "C" fn hide_loading_dialog(lua: Lua) -> c_int {
@@ -117,13 +128,20 @@ unsafe extern "C" fn hide_loading_dialog(lua: Lua) -> c_int {
 
 unsafe extern "C" fn directory_response(lua: Lua) -> c_int {
     let Some(api) = LuaApi::get() else { return 0 };
+    let mut url_length = 0;
+    let url = unsafe { (api.read_string)(lua, 2, &mut url_length) };
+    if url.is_null() || url_length > 64 {
+        return 0;
+    }
+    let url = unsafe { std::slice::from_raw_parts(url.cast::<u8>(), url_length) };
+    let Ok(url) = std::str::from_utf8(url).map(str::to_owned) else { return 0 };
     let mut length = 0;
     let body = unsafe { (api.read_string)(lua, 1, &mut length) };
     if body.is_null() {
         return 0;
     }
     let body = unsafe { std::slice::from_raw_parts(body.cast::<u8>(), length) };
-    unsafe { api.json(lua, directory::parse(body)) }
+    unsafe { api.json(lua, hub_backend::directory::parse(body, &url)) }
 }
 
 unsafe extern "C" fn game_action(lua: Lua) -> c_int {
@@ -612,6 +630,7 @@ pub unsafe extern "C" fn gmod13_open(lua: Lua) -> c_int {
         (c"DirectoryPlan", directory_plan),
         (c"HideLoadingDialog", hide_loading_dialog),
         (c"DirectoryResponse", directory_response),
+        (c"DirectoryWeb", directory_web),
         (c"OpenSupport", support),
         (c"OpenURL", open_url),
         (c"OpenConfirmedURL", open_confirmed_url),

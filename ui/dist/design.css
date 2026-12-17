@@ -46,6 +46,7 @@
 }
 
 .hub .pt-design-scaled { scale: var(--pt-design-scale-x, 1) var(--pt-design-scale-y, 1); }
+.hub .bm-wrap.pt-design-placed { width: max-content; }
 
 .hub .social.pt-design-layout-shown { display: flex; }
 .hub .promo.pt-design-layout-shown { display: block; }

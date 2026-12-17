@@ -105,7 +105,7 @@ function Favorites.Get(directory, project, region, callback, active)
         for _, rows in pairs(groups or {}) do
             for _, row in ipairs(rows) do
                 consider(row.address)
-                if candidates[row.address] then current[row.address] = row end
+                if candidates[row.address] and row.name then current[row.address] = row end
             end
         end
 

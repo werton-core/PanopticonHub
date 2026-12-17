@@ -175,6 +175,16 @@ pub fn find_game(steam: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String> {
+    inspect(steam, game, false)
+}
+
+/// Готовые файлы библиотеки остаются источником Steam API и Workshop при
+/// отложенном обновлении. Непосредственный запуск этих файлов требует inspect_launch.
+pub fn inspect_source(steam: &Path, game: &Path) -> Result<LaunchRequest, String> {
+    inspect(steam, game, true)
+}
+
+fn inspect(steam: &Path, game: &Path, source_only: bool) -> Result<LaunchRequest, String> {
     if !is_steam_directory(steam) {
         return Err("STEAM_NOT_FOUND: каталог Steam не подтверждён".into());
     }
@@ -211,10 +221,14 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
     let flags = number(app, "StateFlags")?;
     // Steam может оставить TargetBuildID после загрузки. Счётчики загрузок
     // Workshop также могут оставаться ненулевыми при полностью готовой игре.
+    let staging = number(app, "StagingSize")?;
     let needs_update = !matches!(flags, 4 | 68)
-        || number(app, "StagingSize")? != 0
+        || staging != 0
         || (target != 0 && target != installed);
-    if needs_update {
+    // Только полностью установленная игра, без очереди, активной записи и смены ветки.
+    let idle_source = source_only && staging == 0 && installed > 0
+        && flags & 4 != 0 && flags & !(4 | 2 | 0x200) == 0;
+    if needs_update && !idle_source {
         const UPDATE_QUEUED: u64 = 0x8;
         const UPDATE_RUNNING: u64 = 0x100;
         const UPDATE_PAUSED: u64 = 0x200;
@@ -226,6 +240,12 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
     if branch("MountedConfig") != selected {
         return Err("STEAM_BRANCH_UNSUPPORTED: Steam не применил выбранную ветку Garry’s Mod. Откройте свойства игры, вкладку «Бета-версии», и выберите ветку заново.".into());
     }
+    validated_request(steam, game, layout, build_id)
+}
+
+/// Сборка Hub проверяет свой манифест отдельно, набор обязательных
+/// исполняемых файлов у неё тот же, что у соответствующей ветки Steam.
+pub fn validated_request(steam: &Path, game: &Path, layout: GameBranch, build_id: &str) -> Result<LaunchRequest,String> {
     let executable = layout.executable();
     for relative in [
         executable,
@@ -248,6 +268,17 @@ pub fn inspect_launch(steam: &Path, game: &Path) -> Result<LaunchRequest, String
         branch: layout,
         build_id: build_id.into(),
     })
+}
+
+pub fn installed_manifests(game: &Path) -> Result<[u64; 2], String> {
+    let steamapps = game.parent().and_then(Path::parent).ok_or("Не найден steamapps")?;
+    let doc = read_vdf(&steamapps.join("appmanifest_4000.acf"))?;
+    let app = object(&doc, "AppState")?;
+    if text(app, "appid")? != "4000" { return Err("Неизвестный каталог игры.".into()); }
+    let depots = object(app, "InstalledDepots")?;
+    let ids = [number(object(depots, "4001")?, "manifest")?, number(object(depots, "4002")?, "manifest")?];
+    if ids.contains(&0) { return Err("Не удалось прочитать манифесты Garry’s Mod.".into()); }
+    Ok(ids)
 }
 
 /// Возвращает каталог игры для двух штатных путей Windows x64.
@@ -636,6 +667,19 @@ mod tests {
                 .unwrap_err()
                 .starts_with("STEAM_UPDATE_REQUIRED:"), "{mounted}: {flags:#x} {extra}");
         }
+        for flags in [4, 6, 0x204, 0x206] {
+            write("public", "public", flags, r#""TargetBuildID" "456""#);
+            assert!(inspect_source(root, &game).is_ok());
+            assert!(inspect_launch(root, &game).is_err());
+        }
+        for flags in [0, 2, 8, 12, 0x104, 0x20c, 0x406] {
+            write("public", "public", flags, "");
+            assert!(inspect_source(root, &game).is_err());
+        }
+        write("public", "x86-64", 6, "");
+        assert!(inspect_source(root, &game).is_err());
+        write("public", "public", 6, r#""StagingSize" "50""#);
+        assert!(inspect_source(root, &game).is_err());
         let suspended_workshop = r#"
             "TargetBuildID" "0" "StagingSize" "0" "UpdateResult" "4"
             "BytesToDownload" "3169280032" "BytesDownloaded" "494153392"

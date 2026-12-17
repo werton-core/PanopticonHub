@@ -39,6 +39,7 @@ impl Drop for Session {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
+    License,
     Prepare { panopticon: bool, filter: bool },
     Verify,
     Preview,
@@ -150,7 +151,7 @@ pub fn run(op: Operation) -> Result<(), String> {
 }
 
 pub fn run_at(op: Operation, steam_root: &Path, game: &Path) -> Result<(), String> {
-    let root = steam::inspect_launch(steam_root, game)?.game_root;
+    let root = steam::inspect_source(steam_root, game)?.game_root;
     let check = op == Operation::Verify;
     let collections: Collections = serde_json::from_str(include_str!("../assets/workshop.json"))
         .map_err(|error| error.to_string())?;
@@ -187,6 +188,7 @@ pub fn run_at(op: Operation, steam_root: &Path, game: &Path) -> Result<(), Strin
         if !logged(user) || !license(apps, 4000) {
             return Err("Требуется вход в Steam с лицензией Garry’s Mod.".into());
         }
+        if op == Operation::License { return Ok(()); }
         let ugc = sym::<unsafe extern "C" fn() -> Ptr>(&lib, b"SteamAPI_SteamUGC_v021")?();
         if ugc.is_null() { return Err("Steam Workshop недоступен.".into()); }
         let state = sym::<ItemState>(&lib, b"SteamAPI_ISteamUGC_GetItemState")?;

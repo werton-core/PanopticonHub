@@ -175,9 +175,16 @@
         return gameWindowVisible === undefined ? !document.hidden : gameWindowVisible;
     }
 
+    function updateStockCarousel() {
+        root.classList.toggle('pt-game-media-paused', !mediaVisible() || profile.animatedBackground === false);
+    }
+    updateStockCarousel();
+    document.addEventListener('visibilitychange', updateStockCarousel);
+
     window.PTHubGameMediaWake = function (visible, forceWake) {
         if (typeof visible !== 'boolean' || (gameWindowVisible === visible && !(visible && forceWake))) return;
         gameWindowVisible = visible;
+        updateStockCarousel();
         document.dispatchEvent(new CustomEvent('pt-game-media-visibility', { detail: visible && !!forceWake }));
     };
 
@@ -212,9 +219,10 @@
 
         function updatePlayback(refreshFrame) {
             if (stopped) return;
-            if (!mediaVisible() || !canPlay()) {
+            var visible = mediaVisible();
+            if (!visible || !canPlay()) {
                 pending = undefined;
-                suspended = true;
+                suspended = suspended || refreshFrame || !visible;
                 if (!video.paused) video.pause();
                 return;
             }
@@ -351,9 +359,10 @@
         };
     }
 
-    function mountDecorations(layer, decorations) {
+    function mountDecorations(layer, decorations, canPlay) {
         if (!layer || !Array.isArray(decorations)) return;
         var cleanup = [];
+        var videos = [];
         decorations.slice(0, 8).forEach(function (item) {
             if (!item || !validNumber(item.x, 0, 100) || !validNumber(item.y, 0, 100)
                 || !validNumber(item.width, 5, 90)) return;
@@ -393,12 +402,18 @@
             tile.appendChild(media);
             layer.appendChild(tile);
             media.src = url;
-            if (isVideo) playback = watchLoopVideo(media, function () {
-                return profile.animatedBackground !== false && layer.isConnected && !layer.hidden;
-            }, remove);
+            if (isVideo) {
+                playback = watchLoopVideo(media, function () {
+                    return profile.animatedBackground !== false && layer.isConnected && !layer.hidden
+                        && (!canPlay || canPlay());
+                }, remove);
+                videos.push(playback.updatePlayback);
+            }
             cleanup.push(remove);
         });
-        return function () { cleanup.forEach(function (remove) { remove(); }); };
+        var unmount = function () { cleanup.forEach(function (remove) { remove(); }); };
+        unmount.updatePlayback = function () { videos.forEach(function (update) { update(); }); };
+        return unmount;
     }
 
     function mountBackground(container, key, onReady, canPlay) {
@@ -501,7 +516,11 @@
         watchLoopVideo: watchLoopVideo,
         mountMenuLayout: function (stage) { return mountLayout(stage, profile.gameMenuLayout, menuParts, true); },
         hasMenuDecorations: Array.isArray(profile.gameMenuDecorations) && profile.gameMenuDecorations.length > 0,
-        mountMenuDecorations: function (layer) { return mountDecorations(layer, profile.gameMenuDecorations); },
+        mountMenuDecorations: function (layer) {
+            return mountDecorations(layer, profile.gameMenuDecorations, function () {
+                return layer.dataset.playing !== 'false';
+            });
+        },
         accentIcon: accentIcon
     };
 

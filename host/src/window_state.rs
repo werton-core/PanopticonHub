@@ -70,6 +70,7 @@ pub struct Resize {
     min_width: i32,
     min_height: i32,
     edge: ResizeEdge,
+    last_bounds: (i32, i32, i32, i32),
 }
 
 impl Resize {
@@ -88,6 +89,7 @@ impl Resize {
             x: origin.x, y: origin.y, width: outer.width as i32, height: outer.height as i32, scale, edge,
             min_width: (monitor.map_or(width, |m| width.min(m.width)) + outer.width.saturating_sub(inner.width)) as i32,
             min_height: (monitor.map_or(height, |m| height.min(m.height)) + outer.height.saturating_sub(inner.height)) as i32,
+            last_bounds: (origin.x, origin.y, outer.width as i32, outer.height as i32),
         })
     }
 
@@ -112,15 +114,21 @@ impl Resize {
         (x, y, width, height)
     }
 
-    pub fn apply(&self, win: &Window, dx: i32, dy: i32) -> Result<(), String> {
+    fn changed_bounds(&self, dx: i32, dy: i32) -> Option<(i32, i32, i32, i32)> {
+        let next = self.bounds(dx, dy);
+        (next != self.last_bounds).then_some(next)
+    }
+
+    pub fn apply(&mut self, win: &Window, dx: i32, dy: i32) -> Result<(), String> {
         if win.fullscreen().is_some() || win.is_maximized() || win.is_minimized() {
             return Ok(());
         }
-        let (x, y, width, height) = self.bounds(dx, dy);
+        let Some(next @ (x, y, width, height)) = self.changed_bounds(dx, dy) else { return Ok(()) };
         let result = unsafe {
             SetWindowPos(win.hwnd() as _, std::ptr::null_mut(), x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER)
         };
         if result == 0 { return Err(std::io::Error::last_os_error().to_string()); }
+        self.last_bounds = next;
         Ok(())
     }
 }
@@ -156,12 +164,17 @@ mod tests {
 
     #[test]
     fn drag_scales_deltas_and_keeps_the_opposite_edge_fixed_at_minimum_size() {
-        let drag = Resize {
+        let mut drag = Resize {
             x: 100, y: 70, width: 1440, height: 900, scale: 1.25,
             min_width: 1000, min_height: 625, edge: ResizeEdge::NorthWest,
+            last_bounds: (100, 70, 1440, 900),
         };
+        assert_eq!(drag.changed_bounds(0, 0), None);
         assert_eq!(drag.bounds(8, 16), (110, 90, 1430, 880));
         assert_eq!(drag.bounds(500, 500), (540, 345, 1000, 625));
+        drag.last_bounds = drag.changed_bounds(500, 500).unwrap();
+        assert_eq!(drag.changed_bounds(720, 700), None);
+        assert_eq!(drag.changed_bounds(16, 8), Some((120, 80, 1420, 890)));
         let east = Resize { edge: ResizeEdge::East, ..drag };
         assert_eq!(east.bounds(80, 500), (100, 70, 1540, 900));
     }

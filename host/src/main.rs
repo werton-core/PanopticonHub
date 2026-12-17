@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod assets;
+mod catalog;
 mod design;
 mod game;
 mod game_profile;
@@ -8,6 +9,7 @@ mod identity;
 mod shell;
 mod shortcut;
 mod updates;
+mod versions;
 mod window_state;
 mod workshop;
 
@@ -95,6 +97,7 @@ enum Ui {
     Push(Value),
     Act(Option<u64>, Action),
     Pick(u64, Option<PathBuf>),
+    VersionArchive(u64),
     DesignPick(u64, DesignDialog),
     DesignSaved(u64, Box<design::Profile>),
     Progress(Value),
@@ -110,6 +113,7 @@ enum Work {
     DiscardDesignDraft,
     Visible(bool),
     LaunchFinished(u64, Result<u32, String>),
+    VersionFinished(u64, Result<Value, String>),
     Progress(Value),
     WorkshopPrepared,
     GameFinished(Result<(), String>),
@@ -298,7 +302,12 @@ fn prepare_installation(
     cancel: &AtomicBool,
     proxy: &EventLoopProxy<Ui>,
 ) -> Result<hub_backend::LaunchRequest, String> {
-    let state = hub_backend::steam::inspect_launch(steam, game);
+    let inspect = if versions::managed_path().is_some() {
+        hub_backend::steam::inspect_source
+    } else {
+        hub_backend::steam::inspect_launch
+    };
+    let state = inspect(steam, game);
     let issue = match state {
         Ok(req) => return Ok(req),
         Err(e) => e,
@@ -314,7 +323,7 @@ fn prepare_installation(
     send_ui(proxy, Ui::Progress(json!({"phase":"waitingSteam"})));
     let deadline = std::time::Instant::now() + Duration::from_secs(1800);
     loop {
-        match hub_backend::steam::inspect_launch(steam, game) {
+        match inspect(steam, game) {
             Ok(req) => return Ok(req),
             Err(e) if e.starts_with("STEAM_UPDATE_PENDING:") => {
                 if std::time::Instant::now() >= deadline || !game_profile::steam_running(steam)? {
@@ -433,6 +442,11 @@ fn actor(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         let packet = match work {
+            Work::VersionFinished(id,result) => {
+                busy = None;
+                send_ui(&proxy, Ui::Push(answer(id, result.map(Some))));
+                continue;
+            }
             Work::DesignFile(id, dialog, path) => {
                 send_ui(&proxy, Ui::Push(answer(id, dialog.finish(path))));
                 continue;
@@ -569,6 +583,42 @@ fn actor(
                 && update_game_clear(&backend, busy.is_some(), managed_game.is_some()).is_err() =>
                 Err("Измените идентификатор после выхода из Garry’s Mod.".into()),
             "getAppVersion" => Ok(Some(json!(env!("CARGO_PKG_VERSION")))),
+            "getGameVersion" if args.as_array().is_some_and(Vec::is_empty) =>
+                backend.steam_paths().and_then(|(steam,game)| versions::status(&steam,&game)).map(Some),
+            "getGameStorage" if args.as_array().is_some_and(|a| a.len() == 1) && args[0].is_string() =>
+                backend.steam_paths().and_then(|(_, game)| {
+                    versions::storage_info(&game, Path::new(args[0].as_str().unwrap_or_default()))
+                }).map(Some),
+            "pickGameArchive" if args.as_array().is_some_and(Vec::is_empty) => {
+                send_ui(&proxy,Ui::VersionArchive(id));
+                continue;
+            }
+            "selectGameVersion" if args.as_array().is_some_and(|a| a.len() == 1) => {
+                if busy.is_some() || managed_game.is_some() || closing_game || waiting_for_cleanup.is_some()
+                    || downloading_update || update_started {
+                    Err("Закройте игру или дождитесь окончания обновления.".into())
+                } else if backend.invoke("store", &json!(["get","legalConsent"]))?.is_none() {
+                    Err("Сначала примите условия использования.".into())
+                } else {
+                    match (backend.steam_paths(),serde_json::from_value::<versions::Choice>(args[0].clone())) {
+                        (Err(error),_)=>Err(error),
+                        (_,Err(_))=>Err("Проверьте параметры версии Garry’s Mod.".into()),
+                        (Ok((steam,game)),Ok(choice))=>{
+                            let cancel=Arc::new(AtomicBool::new(false));
+                            busy=Some(cancel.clone());
+                            let reply=tx.clone();
+                            let events=proxy.clone();
+                            thread::spawn(move|| {
+                                let result=versions::configure(&steam,&game,Some(choice),&cancel,|event| {
+                                    send_ui(&events,Ui::Push(json!({"kind":"event","channel":"gameVersionProgress","args":[event]})));
+                                });
+                                let _=reply.send(Work::VersionFinished(id,result));
+                            });
+                            continue;
+                        }
+                    }
+                }
+            }
             "updateCurrentVersion" if args.as_array().is_some_and(Vec::is_empty) =>
                 Ok(Some(json!(updates::installed_version(&receipt)))),
             "updateGetMode" if args.as_array().is_some_and(Vec::is_empty) =>
@@ -625,7 +675,7 @@ fn actor(
                     let pid = backend.invoke("getGmodPid", &json!([]))
                         .ok().flatten().and_then(|value| value.as_u64())
                         .and_then(|pid| u32::try_from(pid).ok());
-                    game::viewport(&root, pid)
+                    game::viewport(&versions::managed_path().unwrap_or(root), pid)
                 });
                 Ok(Some(json!(viewport)))
             }
@@ -774,10 +824,14 @@ fn actor(
                                 return Err("STEAM_NOT_RUNNING: запустите Steam и войдите в аккаунт.".into());
                             }
                             let preview_after_update = panopticon_enabled && workshop_pending
-                                && hub_backend::steam::inspect_launch(&steam, &game).is_err();
+                                && hub_backend::steam::inspect_source(&steam, &game).is_err();
                             let req = prepare_installation(&steam, &game, &cancel, &p)?;
                             if preview_after_update { return Err("WORKSHOP_PREVIEW_READY".into()); }
                             game_profile::check_running_at(&req.game_root)?;
+                            let selected=versions::before_play(&req,&cancel,|event| {
+                                send_ui(&p,Ui::Progress(json!({"phase":"preparingVersion","version":event})));
+                            })?;
+                            let launch_mode=if selected.game_root==req.game_root { launch_mode } else {game::LaunchMode::Direct};
                             send_ui(&p, Ui::Progress(json!({"phase":"checkingContent"})));
                             let plan = preload_content(&req, prepare_panopticon, filter, &cancel, &p)?;
                             if prepare_panopticon { send_ui(&p, Ui::WorkshopPrepared); }
@@ -852,6 +906,13 @@ fn actor(
             }
             "openBetaSettings" if args.as_array().is_some_and(Vec::is_empty) =>
                 shell::open(OsStr::new("steam://gameproperties/4000/betas")).map(|()| None),
+            "openHostFolder" if versions::managed_path().is_some() => {
+                if let Some(path)=versions::managed_path() {
+                    send_ui(&proxy, Ui::Act(Some(id), Action::OpenPath{path}));
+                    continue;
+                }
+                Err("HOST_FOLDER_MISSING".into())
+            }
             "createShortcut" | "openHostFolder" | "openLogsFolder" | "handleProtocol" => {
                 match backend.action_for_invoke(channel, args) {
                     Ok(a) => {
@@ -1210,14 +1271,17 @@ fn run() -> Result<(), String> {
     let mut resize = None;
     ev.run(move|event,_,control|{
         let _keep=(&tray,&_lock);
-        *control = match geometry_changed {
+        *control = match geometry_changed.filter(|_| resize.is_none()) {
             Some(at) => ControlFlow::WaitUntil(at + Duration::from_millis(600)),
             None => ControlFlow::Wait,
         };
         match event{
             Event::WindowEvent{event:WindowEvent::Resized(_)|WindowEvent::Moved(_)|WindowEvent::ScaleFactorChanged{..},..}=>{
-                geometry_changed=Some(Instant::now());
-                *control=ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(600));
+                let now = Instant::now();
+                geometry_changed = Some(now);
+                if resize.is_none() {
+                    *control = ControlFlow::WaitUntil(now + Duration::from_millis(600));
+                }
             }
             Event::UserEvent(Ui::Ipc(v))=>{let _=tx.send(Work::Ipc(v));}
             Event::UserEvent(Ui::Push(v))=>{if let Some(view)=&web {dispatch(view,&v)}}
@@ -1228,6 +1292,11 @@ fn run() -> Result<(), String> {
                 if let Some(dir)=default.filter(|p|p.is_dir()){picker=picker.set_directory(dir);}
                 let selection=picker.pick_folder();
                 if let Some(view)=&web { dispatch(view,&answer(id,Ok(Some(json!({"canceled":selection.is_none(),"filePaths":selection.into_iter().collect::<Vec<_>>()}))))); }
+            }
+            Event::UserEvent(Ui::VersionArchive(id))=>{
+                let selection=rfd::FileDialog::new().set_title("Архив с файлами Garry’s Mod")
+                    .set_parent(&win).add_filter("ZIP",&["zip"]).pick_file();
+                if let Some(view)=&web {dispatch(view,&answer(id,Ok(Some(json!(selection)))));}
             }
             Event::UserEvent(Ui::DesignPick(id, dialog)) => {
                 let path = dialog.pick(&win);
@@ -1243,7 +1312,17 @@ fn run() -> Result<(), String> {
                 if matches!(a, Action::Window { command: WindowCommand::ToggleFullscreen }) && win.fullscreen().is_none() {
                     remember_geometry(&win, &mut saved_geometry);
                 }
+                let was_resizing = resize.is_some();
                 let r=window_action(a,&win,control,&mut resize);
+                // Не переустанавливаем GDI-область и не запускаем лишнюю перерисовку на каждом шаге.
+                if !was_resizing && resize.is_some() {
+                    shell::clear_window_corners(win.hwnd());
+                    corner_layout = None;
+                } else if was_resizing && resize.is_none() {
+                    if let Some(at) = geometry_changed {
+                        *control = ControlFlow::WaitUntil(at + Duration::from_millis(600));
+                    }
+                }
                 if let (Some(id),Some(view))=(id,&web){dispatch(view,&answer(id,r));}
             }
             Event::UserEvent(Ui::Progress(v))=>{let _=tx.send(Work::Progress(v));}
@@ -1267,12 +1346,18 @@ fn run() -> Result<(), String> {
                 run_window(true,&win,&mut web,&proxy,&tx,&tray);
             }
             Event::MainEventsCleared=>{
-                if geometry_changed.is_some_and(|at| at.elapsed() >= Duration::from_millis(500)) {
-                    geometry_changed=None;
-                    remember_geometry(&win,&mut saved_geometry);
-                }
                 sync_window_visibility(&win,web.as_ref(),&mut visible,&tx);
                 let mode = window_mode(&win);
+                if resize.is_some() && (visible != Some(true) || mode.0 || mode.1) {
+                    resize = None;
+                    if let Some(at) = geometry_changed {
+                        *control = ControlFlow::WaitUntil(at + Duration::from_millis(600));
+                    }
+                }
+                if resize.is_none() && geometry_changed.is_some_and(|at| at.elapsed() >= Duration::from_millis(500)) {
+                    geometry_changed = None;
+                    remember_geometry(&win, &mut saved_geometry);
+                }
                 if previous_window_mode != mode {
                     previous_window_mode = mode;
                     if let Some(geometry) = &mut saved_geometry {
@@ -1291,7 +1376,7 @@ fn run() -> Result<(), String> {
                         ));
                     }
                 }
-                if visible == Some(true) {
+                if visible == Some(true) && resize.is_none() {
                     let size = win.outer_size();
                     let layout = (size, win.scale_factor(), mode.0 || mode.1);
                     if corner_layout != Some(layout) && size.width > 0 && size.height > 0 {
@@ -1314,7 +1399,10 @@ fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result = match args.as_slice() {
         [] => run(),
+        [arg, region] if arg == "--public-catalog" => catalog::fetch(region),
         [arg] if arg == "--check-cache" => workshop::run(workshop::Operation::Verify),
+        [arg, steam, root] if arg == "--game-version-worker" =>
+            versions::worker(Path::new(steam), Path::new(root)),
         [arg, steam, root, packs, mode] if arg == "--content-worker"
             && matches!(packs.as_str(), "both" | "shinri") && matches!(mode.as_str(), "filtered" | "normal") =>
             workshop::run_at(workshop::Operation::Prepare { panopticon: packs == "both", filter: mode == "filtered" }, Path::new(steam), Path::new(root)),

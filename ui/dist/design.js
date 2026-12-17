@@ -192,9 +192,15 @@
     let windowVisible = !document.hidden;
     let nativeVisible = true;
     let frameScheduled = false;
+    let livePending = false;
+    let geometryPending = false;
+    let previewPending = false;
     let locale;
     let updatePositionInputs;
+    let layoutEntries;
+    let liveGeometry;
     let previewGeometry;
+    let previewSize;
     let gameGeometry;
     let gameViewport;
     let viewportRequest;
@@ -399,18 +405,24 @@
 
     function keepReachable(wanted, rect, obstacles) {
         if (!obstacles.some((other) => intersects(wanted, other))) return wanted;
-        const choices = [];
         const xs = [wanted.x, 8, rect.width - wanted.width - 8];
         const ys = [wanted.y, 8, rect.height - wanted.height - 8];
         for (const bounds of obstacles) {
             xs.push(bounds.x - wanted.width - 5, bounds.x + bounds.width + 5);
             ys.push(bounds.y - wanted.height - 5, bounds.y + bounds.height + 5);
         }
+        let closest = wanted;
+        let bestDistance = Infinity;
         for (const x of xs) for (const y of ys) {
-            if (x >= 0 && y >= 0 && x + wanted.width <= rect.width && y + wanted.height <= rect.height) choices.push({...wanted, x, y});
+            if (x < 0 || y < 0 || x + wanted.width > rect.width || y + wanted.height > rect.height) continue;
+            const distance = (x - wanted.x) ** 2 + (y - wanted.y) ** 2;
+            if (distance >= bestDistance) continue;
+            const choice = {...wanted, x, y};
+            if (obstacles.some((other) => intersects(choice, other))) continue;
+            closest = choice;
+            bestDistance = distance;
         }
-        choices.sort((a, b) => Math.hypot(a.x - wanted.x, a.y - wanted.y) - Math.hypot(b.x - wanted.x, b.y - wanted.y));
-        return choices.find((choice) => !obstacles.some((other) => intersects(choice, other))) || wanted;
+        return closest;
     }
 
     function setCoords(node, x, y) {
@@ -459,10 +471,7 @@
         const bounds = {};
         for (const [id, item] of Object.entries(entries)) {
             if (item.hidden) continue;
-            const box = item.moved ? {
-                width: item.node.offsetWidth * item.scaleX,
-                height: item.node.offsetHeight * item.scaleY,
-            } : relative(item.node);
+            const box = relative(item.node);
             if (!box.width || !box.height) continue;
             bounds[id] = {...box, moved: item.moved};
         }
@@ -500,10 +509,12 @@
         return placed;
     }
 
-    function updateLayout() {
-        const entries = setLayoutClasses(saved);
-        const measured = measureLayout(entries);
+    function updateLayout(force) {
+        liveGeometry = previewGeometry = null;
+        if (!force && !(editor?.open && screen === 'hub') && !Object.values(layoutEntries).some(item => item.moved)) return;
+        const measured = liveGeometry = measureLayout(layoutEntries);
         const {rect, bounds} = measured;
+        if (!rect.width || !rect.height) return;
         for (const [id, box] of Object.entries(bounds)) {
             if (!box.moved) {
                 defaultPositions[id] = {
@@ -513,22 +524,26 @@
             }
         }
         for (const [id, box] of Object.entries(projectLayout(measured, saved))) {
-            if (entries[id].moved) setCoords(entries[id].node, rect.left + box.x, rect.top + box.y);
+            if (layoutEntries[id].moved) setCoords(layoutEntries[id].node, rect.left + box.x, rect.top + box.y);
         }
-        previewGeometry = null;
     }
 
-    function measurePreviewLayout() {
-        const key = Object.keys(parts).map((id) => {
-            const position = draft.layout?.[id];
+    function layoutKey(profile) {
+        return Object.keys(parts).map((id) => {
+            const position = profile.layout?.[id];
             const visibility = position?.hidden === true ? 2 : position?.hidden === false ? 1 : 0;
             const {scaleX, scaleY} = sizeFactors(position);
             return [hasCoordinates(position), visibility, scaleX, scaleY].join(',');
         }).join('|');
+    }
+
+    function measurePreviewLayout() {
+        const key = layoutKey(draft);
+        if (liveGeometry && key === layoutKey(saved)) return liveGeometry;
         if (previewGeometry?.key === key) return previewGeometry.measured;
         // Измеряем черновую раскладку в размерах окна Hub и восстанавливаем классы до отрисовки кадра.
         const measured = measureLayout(setLayoutClasses(draft));
-        setLayoutClasses(saved);
+        layoutEntries = setLayoutClasses(saved);
         previewGeometry = {key, measured};
         return measured;
     }
@@ -600,6 +615,22 @@
         return profile?.[decorProfiles[target]] || [];
     }
 
+    function positionDecor(layer, profile, target) {
+        if (!layer.firstElementChild) return;
+        const rect = layer.getBoundingClientRect();
+        const items = decorationsFor(profile, target);
+        const points = Array.from(layer.children, (node, index) => {
+            const item = items[index];
+            const width = node.offsetWidth;
+            const height = node.offsetHeight;
+            return target === 'hub' ? positionIn(rect, width, height, item) : {
+                x: rect.width * item.x / 100 - width / 2,
+                y: rect.height * item.y / 100 - height / 2,
+            };
+        });
+        points.forEach(({x, y}, index) => setCoords(layer.children[index], x, y));
+    }
+
     function updateDecor(layer, profile, target, preview) {
         const items = decorationsFor(profile, target);
         while (layer.childElementCount > items.length) layer.lastElementChild.remove();
@@ -624,26 +655,23 @@
             node.classList.toggle('is-stretched', stretched);
             node.style.height = stretched ? clamp(item.height, 5, 90) + '%' : '';
             showMedia(node, item.asset, '', preview ? () => notice('decodeError', true) : null);
-            const fit = () => {
-                const rect = layer.getBoundingClientRect();
-                const point = target === 'hub' ? positionIn(rect, node.offsetWidth, node.offsetHeight, item) : {
-                    x: rect.width * item.x / 100 - node.offsetWidth / 2,
-                    y: rect.height * item.y / 100 - node.offsetHeight / 2,
-                };
-                setCoords(node, point.x, point.y);
-                if (editable && selectedDecor === index) updatePositionInputs?.();
-            };
             if (node.firstChild) {
                 const media = node.firstChild;
+                const fit = () => {
+                    if (!layer.isConnected || media.parentNode !== node) return;
+                    if (preview) {
+                        previewPending = true;
+                        scheduleFrame();
+                    } else scheduleGeometry();
+                };
                 media.onloadeddata = fit;
                 media.onload = fit;
             }
-            fit();
         });
+        positionDecor(layer, profile, target);
     }
 
     function refreshLive() {
-        frameScheduled = false;
         hub = root.querySelector('.hub');
         if (!hub) return;
         const settings = hub.querySelector('.topbar .settings');
@@ -659,7 +687,7 @@
         if (brush.disabled !== settings.disabled) brush.disabled = settings.disabled;
         setColor(document.documentElement, saved);
         window.PTHubMenuAudio?.apply(saved.assets?.hubMusic ?? null);
-        updateLayout();
+        layoutEntries = setLayoutClasses(saved);
         backdrop();
         applyBrand();
         let decorations = hub.querySelector('.pt-design-actual-decor');
@@ -669,23 +697,50 @@
             hub.querySelector('.art').after(decorations);
         }
         if (decorations) updateDecor(decorations, saved, 'hub', false);
-        if (locale !== document.documentElement.lang) {
-            locale = document.documentElement.lang;
-            if (editor?.open && !busy) renderEditor();
-        }
-        if (editor?.open && draft) {
-            if (screen === 'hub') {
-                setPreviewViewport();
-                renderPreviewBackdrop();
+    }
+
+    function scheduleFrame() {
+        if (frameScheduled) return;
+        frameScheduled = true;
+        requestAnimationFrame(() => {
+            frameScheduled = false;
+            const live = livePending;
+            const geometry = geometryPending;
+            const preview = previewPending;
+            livePending = geometryPending = previewPending = false;
+            if (live) refreshLive();
+            if (!hub || !layoutEntries) return;
+            if (geometry) {
+                updateLayout(live);
+                if (!live) {
+                    const decorations = hub.querySelector('.pt-design-actual-decor');
+                    if (decorations) positionDecor(decorations, saved, 'hub');
+                }
             }
-            placePreview();
-        }
+            if (locale !== document.documentElement.lang) {
+                locale = document.documentElement.lang;
+                if (editor?.open && !busy) {
+                    renderEditor();
+                    return;
+                }
+            }
+            if (!editor?.open || !draft) return;
+            if (geometry && screen === 'hub') setPreviewViewport();
+            if (preview || (geometry && screen === 'hub')) {
+                placePreview(true);
+                if (preview && tool === 'decor') updatePositionInputs?.();
+            }
+        });
+    }
+
+    function scheduleGeometry() {
+        geometryPending = true;
+        scheduleFrame();
     }
 
     function scheduleLive() {
-        if (frameScheduled) return;
-        frameScheduled = true;
-        requestAnimationFrame(refreshLive);
+        livePending = true;
+        scheduleGeometry();
     }
 
     function notice(key, error = false, detail) {
@@ -829,8 +884,12 @@
         ui.footer = el('footer', 'pt-design-footer');
         editor.append(ui.header, ui.tools, ui.area, ui.notice, ui.footer);
         document.body.append(editor);
-        new ResizeObserver(() => {
-            if (editor.open && draft) placePreview();
+        new ResizeObserver(([entry]) => {
+            if (!editor.open || !draft) return;
+            const {width, height} = entry.contentRect;
+            if (previewSize?.width === Math.round(width) && previewSize?.height === Math.round(height)) return;
+            previewPending = true;
+            scheduleFrame();
         }).observe(ui.stage);
     }
 
@@ -1668,10 +1727,12 @@
         const viewport = game ? gameViewport || defaultGameViewport : hub.getBoundingClientRect();
         const aspect = viewport.width && viewport.height ? viewport.width / viewport.height : 1.66;
         const size = game && gameViewport ? viewport.width + ' × ' + viewport.height : '';
-        ui.frame.style.setProperty('--pt-design-aspect', aspect);
+        if (ui.frame.style.getPropertyValue('--pt-design-aspect') !== String(aspect)) {
+            ui.frame.style.setProperty('--pt-design-aspect', aspect);
+        }
         ui.stage.classList.toggle('pt-design-game-compact', game && viewport.height <= 650);
         ui.stage.classList.toggle('pt-design-game-narrow', game && aspect <= 4 / 3);
-        ui.windowSize.textContent = size;
+        if (ui.windowSize.textContent !== size) ui.windowSize.textContent = size;
         ui.windowSize.hidden = !size;
     }
 
@@ -1704,6 +1765,7 @@
 
     function renderPreview() {
         const [, logoSlot] = screens[screen];
+        if (screen === 'hub' && !liveGeometry && layoutEntries) updateLayout(true);
         updateWindowIdentity();
         if (ui.stage.dataset.screen !== screen) ui.stage.dataset.screen = screen;
         setPreviewViewport();
@@ -1794,9 +1856,11 @@
         placePreview();
     }
 
-    function placePreview() {
+    function placePreview(geometryOnly = false) {
+        const {clientWidth: width, clientHeight: height} = ui.stage;
+        previewSize = {width, height};
         if (!draft || !layoutProfiles[screen]) {
-            ui.decorations.replaceChildren();
+            if (ui.decorations.firstElementChild) ui.decorations.replaceChildren();
             return;
         }
         if (screen !== 'hub') {
@@ -1805,7 +1869,8 @@
                 ui.stage.style.setProperty('--pt-game-unit', unit);
             }
         }
-        updateDecor(ui.decorations, draft, screen, true);
+        if (geometryOnly) positionDecor(ui.decorations, draft, screen);
+        else updateDecor(ui.decorations, draft, screen, true);
         if (screen !== 'hub') {
             placeGamePreview();
             return;
@@ -1815,8 +1880,8 @@
         const measured = measurePreviewLayout();
         const {rect, fixed} = measured;
         if (!rect.width || !rect.height) return;
-        const scaleX = ui.stage.clientWidth / rect.width;
-        const scaleY = ui.stage.clientHeight / rect.height;
+        const scaleX = width / rect.width;
+        const scaleY = height / rect.height;
         function fit(node, box, factors = {scaleX: 1, scaleY: 1}) {
             node.hidden = !box;
             if (!box) return;
@@ -2042,7 +2107,11 @@
         if (!root || !window.electron) return;
         new MutationObserver(scheduleLive).observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['disabled']});
         new MutationObserver(scheduleLive).observe(document.documentElement, {attributes: true, attributeFilter: ['lang']});
-        window.addEventListener('resize', scheduleLive);
+        root.addEventListener('load', event => {
+            if (event.target.matches?.('.brand-logo, .dlp-start-logo')) scheduleGeometry();
+        }, true);
+        document.fonts?.addEventListener('loadingdone', scheduleGeometry);
+        window.addEventListener('resize', scheduleGeometry);
         let receivedVisibility = false;
         window.electron.on('hubWindowVisible', (value) => {
             receivedVisibility = true;

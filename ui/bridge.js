@@ -9,6 +9,8 @@
     if (window.chrome && chrome.webview && typeof chrome.webview.postMessage === 'function') { chrome.webview.postMessage(packet); return; }
     var error = new Error('Нативный хост Panopticon Hub недоступен.');error.code = 'NATIVE_HOST_UNAVAILABLE';throw error;
   }
+  ['getGameVersion', 'getGameStorage', 'selectGameVersion', 'pickGameArchive'].forEach(channel => invokeChannels.add(channel));
+  eventChannels.add('gameVersionProgress');
   function receive(packet) {
     if (typeof packet === 'string') { try { packet = JSON.parse(packet); } catch (_) { return; } }
     if (!packet || typeof packet !== 'object') return;
@@ -31,7 +33,9 @@
       try { transport({kind:'invoke',id:id,channel:channel,args:args}); } catch (error) { pending.delete(id);reject(error); }
     });
   }
-  async function firstRun() {
+  async function firstRun(play = false) {
+    const ready = await window.panopticonVersionReady?.(play);
+    if (ready === false && play) throw new Error('LAUNCH_CANCELLED');
     await window.panopticonInitialStyleReady?.();
     await window.panopticonWorkshopReady?.();
     window.panopticonUpdatesReady?.();
@@ -41,7 +45,7 @@
       var args = Array.prototype.slice.call(arguments, 1);
       if (!invokeChannels.has(channel)) throw new Error('Неизвестная операция Hub: ' + String(channel));
       if (channel === 'startGmod' && window.panopticonWorkshopReady) {
-        await firstRun();
+        await firstRun(true);
         try { return await invoke(channel, args); }
         catch (error) { if (error.message !== 'WORKSHOP_PREVIEW_READY') throw error; }
         await window.panopticonWorkshopReady(true);

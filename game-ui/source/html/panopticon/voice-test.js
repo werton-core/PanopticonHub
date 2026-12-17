@@ -3,9 +3,10 @@
 
     var mode = 'idle';
     var gain = null;
-    var panel, meter, cover, peakLine, reading, slider, value, note;
+    var panel, levels, meter, cover, peakLine, reading, slider, value, note;
     var heldPeak = 0;
     var holdUntil = 0;
+    var lastLevel, lastPeak, lastRounded;
     var showLevel = false;
     var statuses = {
         active: 'Прослушивание микрофона',
@@ -50,6 +51,7 @@
             '<input id="pt-voice-monitor" class="pt-voice__slider" type="range" min="0" max="100" step="1">',
             '</div><div class="pt-voice__note" role="status"></div>'
         ].join('');
+        levels = panel.querySelector('.pt-voice__levels');
         meter = panel.querySelector('.pt-voice__meter');
         cover = panel.querySelector('.pt-voice__cover');
         peakLine = panel.querySelector('.pt-voice__peak');
@@ -84,11 +86,20 @@
         } else if (now > holdUntil) {
             heldPeak = Math.max(percent, heldPeak - 3);
         }
+        if (percent !== lastLevel) {
+            cover.style.width = (100 - percent) + '%';
+            lastLevel = percent;
+        }
+        if (heldPeak !== lastPeak) {
+            peakLine.style.left = 'calc(' + heldPeak + '% - 1px)';
+            lastPeak = heldPeak;
+        }
         var rounded = Math.round(percent);
-        if (reading.textContent !== rounded + '%') reading.textContent = rounded + '%';
-        cover.style.width = (100 - percent) + '%';
-        peakLine.style.left = 'calc(' + heldPeak + '% - 1px)';
-        meter.setAttribute('aria-valuenow', rounded);
+        if (rounded !== lastRounded) {
+            reading.textContent = rounded + '%';
+            meter.setAttribute('aria-valuenow', rounded);
+            lastRounded = rounded;
+        }
     }
 
     function syncPanel() {
@@ -105,7 +116,7 @@
         if (panel.parentNode !== details) details.appendChild(panel);
         showLevel = mode === 'active';
         panel.hidden = mode === 'idle';
-        panel.querySelector('.pt-voice__levels').hidden = !showLevel;
+        levels.hidden = !showLevel;
         note.hidden = showLevel;
         if (!showLevel && note.textContent !== (statuses[mode] || '')) note.textContent = statuses[mode] || '';
     }

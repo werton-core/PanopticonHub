@@ -11,7 +11,7 @@ use windows_sys::Win32::{
     Foundation::{BOOL, HWND, LPARAM, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::{
         GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-        WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         PROCESS_TERMINATE,
     },
     UI::WindowsAndMessaging::{
@@ -21,7 +21,9 @@ use windows_sys::Win32::{
 };
 
 pub fn check_running_at(root: &Path) -> Result<(), String> {
-    if game_running(root)? {
+    let managed = crate::versions::roots();
+    let roots = std::iter::once(root).chain(managed.iter().map(|p| p.as_path())).collect::<Vec<_>>();
+    if !processes_at(&roots, GAME_IMAGES, false, true)?.is_empty() {
         return Err("GMOD_STOCK_RUNNING: закройте Garry’s Mod перед запуском Panopticon".into());
     }
     if let Some(common) = root.parent() {
@@ -47,7 +49,11 @@ pub fn game_running(root: &Path) -> Result<bool, String> {
 }
 
 pub fn steam_running(steam_root: &Path) -> Result<bool, String> {
-    Ok(!processes_at(&[steam_root], &["steam.exe"], false, true)?.is_empty())
+    Ok(steam_pid(steam_root)?.is_some())
+}
+
+pub fn steam_pid(steam_root: &Path) -> Result<Option<u32>, String> {
+    Ok(processes_at(&[steam_root], &["steam.exe"], false, true)?.first().map(|p| p.pid))
 }
 
 pub fn running_pid(
@@ -56,7 +62,8 @@ pub fn running_pid(
     current: Option<u32>,
 ) -> Result<Option<u32>, String> {
     let shinri = game_root.parent().map(|common| common.join("Shinri Trial Host"));
-    let roots: Vec<&Path> = std::iter::once(game_root).chain(shinri.as_deref()).collect();
+    let copies = crate::versions::roots();
+    let roots: Vec<&Path> = std::iter::once(game_root).chain(shinri.as_deref()).chain(copies.iter().map(|p| p.as_path())).collect();
     let processes = processes_at(&roots, GAME_IMAGES, false, false)?;
     let contains = |pid: &u32| processes.iter().any(|process| process.pid == *pid);
     Ok(if managed.is_some() {
@@ -68,7 +75,8 @@ pub fn running_pid(
 
 pub fn update_processes(game_root: &Path, closing: bool) -> Result<Vec<GameProcess>, String> {
     let shinri = game_root.parent().map(|common| common.join("Shinri Trial Host"));
-    let roots: Vec<&Path> = std::iter::once(game_root).chain(shinri.as_deref()).collect();
+    let copies = crate::versions::roots();
+    let roots: Vec<&Path> = std::iter::once(game_root).chain(shinri.as_deref()).chain(copies.iter().map(|p| p.as_path())).collect();
     processes_at(&roots, GAME_IMAGES, closing, !closing)
 }
 
@@ -252,9 +260,7 @@ pub struct Client {
 impl Client {
     pub fn wait(self) -> io::Result<ExitStatus> {
         let handle = self.handle.as_raw_handle();
-        if unsafe { WaitForSingleObject(handle, INFINITE) } != WAIT_OBJECT_0 {
-            return Err(io::Error::last_os_error());
-        }
+        crate::catalog::wait_for_client(self.pid, &self.handle)?;
         let mut status = 0;
         if unsafe { GetExitCodeProcess(handle, &mut status) } == 0 {
             return Err(io::Error::last_os_error());

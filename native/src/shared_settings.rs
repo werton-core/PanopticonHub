@@ -115,6 +115,13 @@ fn loading_preference_config(filename: &str) -> io::Result<PathBuf> {
     Ok(loading_preference_path(&data, filename))
 }
 
+pub(super) fn recent_catalog(region: &str) -> Option<Vec<u8>> {
+    let path = loading_preference_config(hub_backend::directory::web_cache(region)?).ok()?;
+    let age = fs::symlink_metadata(&path).ok()?.modified().ok()?.elapsed().ok()?;
+    if age > hub_backend::directory::WEB_TTL { return None; }
+    read_bytes(&path, 32 * 1024).ok().flatten()
+}
+
 fn read_loading_preference(path: &Path) -> bool {
     read_bytes(path, MAX_FILE_BYTES).ok().flatten().as_deref() == Some(b"1\n")
 }
