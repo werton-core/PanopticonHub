@@ -14,7 +14,7 @@
             hub: 'Хаб', menu: 'Меню игры', browser: 'Серверы', loading: 'Загрузка',
             accent: 'Цвет акцента', identity: 'Названия окон', hubName: 'Название хаба', gameName: 'Название игры',
             chooseColor: 'Выбрать цвет', hue: 'Оттенок', saturation: 'Насыщенность', brightness: 'Яркость',
-            colorPlane: 'Насыщенность и яркость. Стрелки влево и вправо меняют насыщенность, вверх и вниз — яркость.', correction: 'Цветокоррекция',
+            colorPlane: 'Насыщенность и яркость. Стрелки влево и вправо меняют насыщенность, вверх и вниз — яркость.', correction: 'Цветокоррекция', lighting: 'Свет и виньетка', vignette: 'Виньетка',
             editorTabs: 'Разделы оформления', previewTargets: 'Экраны предпросмотра',
             afterLaunch: 'Оформление игры применяется при следующем запуске из хаба.',
             background: 'Фон', logo: 'Логотип', hubWindowIcon: 'Значок окна Hub', gameWindowIcon: 'Значок окна Garry’s Mod',
@@ -52,7 +52,7 @@
             hub: 'Hub', menu: 'Game menu', browser: 'Servers', loading: 'Loading',
             accent: 'Accent color', identity: 'Window titles', hubName: 'Hub title', gameName: 'Game title',
             chooseColor: 'Choose color', hue: 'Hue', saturation: 'Saturation', brightness: 'Brightness',
-            colorPlane: 'Saturation and brightness. Use left and right to change saturation, and up and down to change brightness.', correction: 'Color correction',
+            colorPlane: 'Saturation and brightness. Use left and right to change saturation, and up and down to change brightness.', correction: 'Color correction', lighting: 'Light & vignette', vignette: 'Vignette',
             editorTabs: 'Appearance sections', previewTargets: 'Preview screens',
             afterLaunch: 'Game appearance takes effect the next time you launch it from the Hub.',
             background: 'Background', logo: 'Logo', hubWindowIcon: 'Hub window icon', gameWindowIcon: 'Garry’s Mod window icon',
@@ -90,7 +90,7 @@
             hub: 'Hub', menu: 'Menu du jeu', browser: 'Serveurs', loading: 'Chargement',
             accent: 'Couleur d’accent', identity: 'Titres des fenêtres', hubName: 'Titre du hub', gameName: 'Titre du jeu',
             chooseColor: 'Choisir une couleur', hue: 'Teinte', saturation: 'Saturation', brightness: 'Luminosité',
-            colorPlane: 'Saturation et luminosité. Utilisez les flèches gauche et droite pour régler la saturation, et haut et bas pour la luminosité.', correction: 'Correction des couleurs',
+            colorPlane: 'Saturation et luminosité. Utilisez les flèches gauche et droite pour régler la saturation, et haut et bas pour la luminosité.', correction: 'Correction des couleurs', lighting: 'Lumière et vignette', vignette: 'Vignette',
             editorTabs: 'Sections de l’apparence', previewTargets: 'Écrans d’aperçu',
             afterLaunch: 'L’apparence du jeu s’appliquera au prochain lancement depuis le hub.',
             background: 'Arrière-plan', logo: 'Logo', hubWindowIcon: 'Icône de la fenêtre du Hub', gameWindowIcon: 'Icône de la fenêtre de Garry’s Mod',
@@ -259,6 +259,12 @@
         } else {
             layer.style.setProperty('--pt-background-filter', `hue-rotate(${hue}deg) saturate(${saturation}%) brightness(${brightness}%)`);
         }
+    }
+
+    function applyVignette(scope, profile) {
+        const value = Number(profile?.vignette);
+        const percentValue = Number.isFinite(value) ? Math.round(clamp(value, 0, 100)) : 100;
+        scope.style.setProperty('--pt-vignette-opacity', String(percentValue / 100));
     }
 
     function colorLuminance(rgb) {
@@ -686,6 +692,7 @@
         identifyButton(brush, text('title'));
         if (brush.disabled !== settings.disabled) brush.disabled = settings.disabled;
         setColor(document.documentElement, saved);
+        applyVignette(document.documentElement, saved);
         window.PTHubMenuAudio?.apply(saved.assets?.hubMusic ?? null);
         layoutEntries = setLayoutClasses(saved);
         backdrop();
@@ -943,6 +950,7 @@
     function renderEditor() {
         updatePositionInputs = undefined;
         setColor(editor, draft);
+        applyVignette(editor, draft);
         ui.heading.textContent = text('title');
         ui.previewHeading.textContent = text('live');
         identifyButton(ui.close, text('close'));
@@ -1272,9 +1280,43 @@
             });
             identity.append(titleRow(text(field), input));
         }
-        ui.inspector.append(accentFields(), identity);
+        ui.inspector.append(accentFields(), identity, vignetteFields());
         const presets = builtinThemeFields();
         if (presets) ui.inspector.append(presets);
+    }
+
+    function vignetteFields() {
+        const section = el('section', 'st-block pt-design-block');
+        section.append(el('h2', 'st-block__head', text('lighting')));
+        const row = el('label', 'pt-design-filter-row');
+        const range = el('input', 'st-volume__range');
+        range.type = 'range';
+        range.min = '0';
+        range.max = '100';
+        const value = el('span', 'st-volume__value');
+        value.setAttribute('aria-hidden', 'true');
+        function current() {
+            const amount = Number(draft.vignette);
+            return Number.isFinite(amount) ? Math.round(clamp(amount, 0, 100)) : 100;
+        }
+        function sync() {
+            const amount = current();
+            range.value = amount;
+            range.setAttribute('aria-valuetext', amount + '%');
+            range.style.setProperty('--st-volume', amount + '%');
+            value.textContent = amount + '%';
+        }
+        range.addEventListener('input', () => {
+            const amount = Math.round(range.valueAsNumber);
+            if (amount >= 100) delete draft.vignette;
+            else draft.vignette = amount;
+            sync();
+            applyVignette(editor, draft);
+        });
+        sync();
+        row.append(el('span', '', text('vignette')), range, value);
+        section.append(row);
+        return section;
     }
 
     function builtinThemeFields() {

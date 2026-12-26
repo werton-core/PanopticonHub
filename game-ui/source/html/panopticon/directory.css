@@ -223,7 +223,7 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
-.settings-page__list,
+.settings-page__list { contain: layout paint; will-change: scroll-position; }
 .settings-page__details { contain: layout paint; }
 .settings-page__details { overscroll-behavior: contain; }
 .settings-page .settings-section[hidden] { display: none; }
@@ -246,4 +246,84 @@
     width: 588px;
     height: auto;
     object-fit: contain;
+}
+
+.server-browser.overlay-page {
+    contain: layout paint;
+}
+
+.server-browser .server-browser__panel {
+    border: 1px solid rgba(var(--pt-accent-text-rgb, 255, 234, 192), 0.55);
+}
+
+.server-browser .server-browser__panel::before {
+    display: none;
+}
+
+.server-browser__list {
+    contain: paint;
+    will-change: scroll-position;
+}
+
+.server-row {
+    contain: layout paint;
+}
+
+.server-row:focus-visible {
+    background: #121212;
+    box-shadow: inset 0 0 0 2px rgb(var(--pt-accent-text-rgb, 255, 234, 192));
+}
+
+.server-scrollbar {
+    --pt-scroll-top: 0%;
+    --pt-scroll-size: 100%;
+}
+
+.server-scrollbar__thumb {
+    height: var(--pt-scroll-size);
+    top: var(--pt-scroll-top);
+}
+
+.quit-modal__backdrop,
+.pack-overlay__backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+.quit-modal__backdrop { background: rgba(0, 0, 0, 0.68); }
+.pack-overlay__backdrop { background: #0f0a04e0; }
+
+body .server-browser .pt-design-stock-chooser img {
+    animation: none;
+    transform: scale(1.04);
+}
+
+body .server-browser .pt-design-stock-chooser img:not(:first-child) {
+    display: none;
+}
+
+#root::after {
+    content: "with love | by panopticon trial";
+    position: fixed;
+    left: 18px;
+    bottom: 12px;
+    z-index: 15;
+    color: rgba(var(--pt-accent-pale-rgb, 255, 241, 213), 0.36);
+    font: 500 12px/1 Montserrat, "Segoe UI", sans-serif;
+    letter-spacing: 0.06em;
+    pointer-events: none;
+    user-select: none;
+}
+
+.pt-snow {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 25;
+    pointer-events: none;
+}
+
+body.pt-loading .pt-snow {
+    display: none;
 }

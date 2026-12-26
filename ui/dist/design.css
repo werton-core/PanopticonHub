@@ -122,6 +122,7 @@
 }
 .pt-design-actual-background { z-index: 1; }
 .art-glow, .art-vig { z-index: 2; }
+.art-vig { opacity: var(--pt-vignette-opacity, 1); }
 .art.pt-design-replaced > .art-hero { visibility: hidden; }
 
 .art > .art-hero,

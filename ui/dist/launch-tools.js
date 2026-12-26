@@ -433,6 +433,359 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', gameExitError, {once: true});
     else void gameExitError();
 
+    function startSnow() {
+        if (!document.body || window.PTHubSnow) return;
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const canvas = document.createElement('canvas');
+        canvas.className = 'pt-snow';
+        canvas.setAttribute('aria-hidden', 'true');
+        document.body.append(canvas);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { canvas.remove(); return; }
+        const STEP = 6;
+        const MAX_GROUND = 30;
+        const MAX_CAP = 15;
+        let width = 0, height = 0, dpr = 1, columns = 0;
+        let ground = new Float32Array(0);
+        let surfaces = [];
+        let flakes = [];
+        let raf = 0, last = 0, measureAt = 0, resizeTimer = 0;
+        let sparkles = [];
+        let ripples = [];
+
+        function collectSurfaces() {
+            const next = [];
+            const previous = new Map();
+            for (const surface of surfaces) previous.set(surface.key, surface);
+            function add(node, inset) {
+                if (!node || !node.isConnected) return;
+                const rect = node.getBoundingClientRect();
+                if (rect.width < 28 || rect.height < 8 || rect.bottom < 0 || rect.top > height) return;
+                const left = Math.max(2, rect.left + inset);
+                const right = Math.min(width - 2, rect.right - inset);
+                if (right - left < 16) return;
+                const key = Math.round(left) + ':' + Math.round(right);
+                const old = previous.get(key);
+                const taper = Math.min(24, (right - left) * 0.22);
+                next.push({key, left, right, top: rect.top, taper, piles: old ? old.piles : new Float32Array(Math.ceil((right - left) / STEP) + 1)});
+            }
+            for (const node of document.querySelectorAll('.btn-main')) add(node, 8);
+            for (const node of document.querySelectorAll('.pt-design-actual-decor .pt-design-decoration')) {
+                add(node.querySelector('img, video') || node, 2);
+            }
+            surfaces = next;
+        }
+
+        function spawn(flake) {
+            flake.x = Math.random() * width;
+            flake.y = -6 - Math.random() * 26;
+            flake.prevY = flake.y;
+            flake.r = 0.7 + Math.random() * 1.5;
+            flake.vy = 15 + Math.random() * 24;
+            flake.wind = 2 + Math.random() * 6;
+            flake.sway = 6 + Math.random() * 14;
+            flake.freq = 0.5 + Math.random() * 1.2;
+            flake.phase = Math.random() * Math.PI * 2;
+            flake.alpha = 0.32 + Math.random() * 0.45;
+            return flake;
+        }
+
+        function resize() {
+            dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+            width = Math.max(1, window.innerWidth);
+            height = Math.max(1, window.innerHeight);
+            canvas.width = Math.round(width * dpr);
+            canvas.height = Math.round(height * dpr);
+            canvas.style.width = width + 'px';
+            canvas.style.height = height + 'px';
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const nextColumns = Math.max(1, Math.ceil(width / STEP));
+            const scaled = new Float32Array(nextColumns);
+            for (let i = 0; i < nextColumns; i++) {
+                scaled[i] = ground.length ? ground[Math.min(ground.length - 1, Math.floor(i * ground.length / nextColumns))] : 0;
+            }
+            ground = scaled;
+            columns = nextColumns;
+            surfaces = [];
+            collectSurfaces();
+            const target = Math.max(26, Math.min(72, Math.round(width / 22)));
+            while (flakes.length < target) flakes.push(spawn({}));
+            flakes.length = target;
+            measureAt = 0;
+        }
+
+        function settleGround(x, mass) {
+            let idx = Math.floor(x / STEP);
+            if (idx < 0) idx = 0; else if (idx >= columns) idx = columns - 1;
+            ground[idx] = Math.min(MAX_GROUND, ground[idx] + mass);
+            if (idx > 0) ground[idx - 1] = Math.min(MAX_GROUND, ground[idx - 1] + mass * 0.3);
+            if (idx + 1 < columns) ground[idx + 1] = Math.min(MAX_GROUND, ground[idx + 1] + mass * 0.3);
+        }
+
+        function settleSurface(surface, x, mass) {
+            const edge = Math.min(1, (x - surface.left) / surface.taper, (surface.right - x) / surface.taper);
+            if (edge <= 0) return;
+            mass *= edge;
+            let idx = Math.floor((x - surface.left) / STEP);
+            if (idx < 0) idx = 0; else if (idx >= surface.piles.length) idx = surface.piles.length - 1;
+            surface.piles[idx] = Math.min(MAX_CAP, surface.piles[idx] + mass);
+            if (idx > 0) surface.piles[idx - 1] = Math.min(MAX_CAP, surface.piles[idx - 1] + mass * 0.25);
+            if (idx + 1 < surface.piles.length) surface.piles[idx + 1] = Math.min(MAX_CAP, surface.piles[idx + 1] + mass * 0.25);
+        }
+
+        function drawGround() {
+            ctx.beginPath();
+            ctx.moveTo(0, height);
+            ctx.lineTo(0, height - ground[0]);
+            let px = 0, py = height - ground[0];
+            for (let i = 1; i < columns; i++) {
+                const x = i * STEP, y = height - ground[i];
+                ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+                px = x; py = y;
+            }
+            ctx.lineTo(width, py);
+            ctx.lineTo(width, height);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(238, 244, 255, 0.88)';
+            ctx.fill();
+        }
+
+        function drawSurface(surface) {
+            const piles = surface.piles;
+            let any = false;
+            for (let i = 0; i < piles.length; i++) if (piles[i] > 0.15) { any = true; break; }
+            if (!any) return;
+            const taper = surface.taper;
+            const heightAt = (x, value) => value * Math.max(0, Math.min(1, (x - surface.left) / taper, (surface.right - x) / taper));
+            ctx.beginPath();
+            ctx.moveTo(surface.left, surface.top + 1);
+            let px = surface.left, py = surface.top - heightAt(surface.left + STEP / 2, piles[0]);
+            ctx.lineTo(px, py);
+            for (let i = 1; i < piles.length; i++) {
+                const x = surface.left + i * STEP, y = surface.top - heightAt(x + STEP / 2, piles[i]);
+                ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+                px = x; py = y;
+            }
+            ctx.lineTo(px, py);
+            ctx.lineTo(surface.right, surface.top + 1);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(240, 246, 255, 0.9)';
+            ctx.fill();
+        }
+
+        function spawnSparkles(x, y, count, power) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = (26 + Math.random() * 85) * (power || 1);
+                sparkles.push({
+                    x, y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed - 16,
+                    age: 0,
+                    life: 0.32 + Math.random() * 0.36,
+                    size: 1.1 + Math.random() * 1.9
+                });
+            }
+            if (sparkles.length > 320) sparkles.splice(0, sparkles.length - 320);
+        }
+
+        function meltSnowAt(x, y, amount, radius) {
+            let melted = 0, meltedX = 0, meltedY = 0;
+            const reach = radius || 58;
+            if (y > height - 230) {
+                const from = Math.max(0, Math.floor((x - reach) / STEP));
+                const to = Math.min(columns - 1, Math.ceil((x + reach) / STEP));
+                for (let i = from; i <= to; i++) {
+                    const distance = Math.abs(i * STEP - x);
+                    if (distance >= reach) continue;
+                    const falloff = 1 - distance / reach;
+                    const loss = Math.min(ground[i], amount * falloff * falloff);
+                    if (loss > 0) {
+                        ground[i] -= loss;
+                        melted += loss;
+                        meltedX = i * STEP;
+                        meltedY = height - ground[i];
+                    }
+                }
+            }
+            for (const surface of surfaces) {
+                if (Math.abs(y - surface.top) > 95 || x < surface.left - reach || x > surface.right + reach) continue;
+                const from = Math.max(0, Math.floor((x - reach - surface.left) / STEP));
+                const to = Math.min(surface.piles.length - 1, Math.ceil((x + reach - surface.left) / STEP));
+                for (let i = from; i <= to; i++) {
+                    const px = surface.left + i * STEP;
+                    const distance = Math.abs(px - x);
+                    if (distance >= reach) continue;
+                    const edge = Math.min(1, (px - surface.left) / surface.taper, (surface.right - px) / surface.taper);
+                    if (edge <= 0) continue;
+                    const falloff = 1 - distance / reach;
+                    const loss = Math.min(surface.piles[i], amount * falloff * falloff * edge);
+                    if (loss > 0) {
+                        surface.piles[i] -= loss;
+                        melted += loss;
+                        meltedX = px;
+                        meltedY = surface.top - surface.piles[i];
+                    }
+                }
+            }
+            return melted > 0 ? { x: meltedX, y: meltedY } : null;
+        }
+
+        function addRipple(x, y) {
+            ripples.push({ x, y, age: 0, life: 0.62, start: 8, maxRadius: 112 });
+            if (ripples.length > 12) ripples.shift();
+            spawnSparkles(x, y, 10, 1.35);
+            for (const flake of flakes) {
+                const dx = flake.x - x, dy = flake.y - y;
+                if (dx * dx + dy * dy < 11025) {
+                    spawnSparkles(flake.x, flake.y, 4, 1.1);
+                    spawn(flake);
+                }
+            }
+            meltSnowAt(x, y, 9, 78);
+        }
+
+        function onSnowClick(event) {
+            if (event.button !== undefined && event.button !== 0) return;
+            addRipple(event.clientX, event.clientY);
+        }
+        const downEvent = window.PointerEvent ? 'pointerdown' : 'mousedown';
+        window.addEventListener(downEvent, onSnowClick, { capture: true, passive: true });
+
+        function drawSparkles() {
+            for (const sparkle of sparkles) {
+                const k = 1 - sparkle.age / sparkle.life;
+                if (k <= 0) continue;
+                const radius = sparkle.size * (0.35 + 0.65 * k);
+                ctx.globalAlpha = Math.min(1, k * 1.15);
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(sparkle.x, sparkle.y, radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(222, 240, 255, ' + (k * 0.8) + ')';
+                ctx.lineWidth = Math.max(0.5, radius * 0.42);
+                const arm = radius * 2.4;
+                ctx.beginPath();
+                ctx.moveTo(sparkle.x - arm, sparkle.y);
+                ctx.lineTo(sparkle.x + arm, sparkle.y);
+                ctx.moveTo(sparkle.x, sparkle.y - arm);
+                ctx.lineTo(sparkle.x, sparkle.y + arm);
+                ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        function drawRipples() {
+            for (const ripple of ripples) {
+                const k = Math.min(1, ripple.age / ripple.life);
+                const radius = ripple.start + (ripple.maxRadius - ripple.start) * (1 - Math.pow(1 - k, 2));
+                ctx.globalAlpha = (1 - k) * 0.6;
+                ctx.strokeStyle = 'rgba(235, 246, 255, 1)';
+                ctx.lineWidth = 2.2 * (1 - k) + 0.5;
+                ctx.beginPath();
+                ctx.arc(ripple.x, ripple.y, radius, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, width, height);
+            drawGround();
+            for (const surface of surfaces) drawSurface(surface);
+            ctx.fillStyle = '#ffffff';
+            for (const flake of flakes) {
+                ctx.globalAlpha = flake.alpha;
+                ctx.beginPath();
+                ctx.arc(flake.x, flake.y, flake.r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+            drawSparkles();
+            drawRipples();
+        }
+
+        function tick(now) {
+            raf = 0;
+            if (document.hidden) return;
+            if (!last) last = now;
+            const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+            last = now;
+            if (now >= measureAt) { collectSurfaces(); measureAt = now + 400; }
+            const t = now / 1000;
+            for (const flake of flakes) {
+                flake.prevY = flake.y;
+                flake.y += flake.vy * dt;
+                flake.x += (flake.wind + Math.sin(t * flake.freq + flake.phase) * flake.sway) * dt;
+                if (flake.x < -6) flake.x = width + 6;
+                else if (flake.x > width + 6) flake.x = -6;
+                let landed = false;
+                for (const surface of surfaces) {
+                    if (flake.x < surface.left || flake.x > surface.right) continue;
+                    let idx = Math.floor((flake.x - surface.left) / STEP);
+                    if (idx < 0) idx = 0; else if (idx >= surface.piles.length) idx = surface.piles.length - 1;
+                    const level = surface.top - surface.piles[idx];
+                    if (flake.y >= level && flake.prevY < level) {
+                        settleSurface(surface, flake.x, 1.3);
+                        landed = true;
+                        break;
+                    }
+                }
+                if (!landed) {
+                    let idx = Math.floor(flake.x / STEP);
+                    if (idx < 0) idx = 0; else if (idx >= columns) idx = columns - 1;
+                    if (flake.y >= height - ground[idx]) {
+                        settleGround(flake.x, 2.2);
+                        landed = true;
+                    }
+                }
+                if (landed || flake.y > height + 8) spawn(flake);
+            }
+            for (let i = sparkles.length - 1; i >= 0; i--) {
+                const sparkle = sparkles[i];
+                sparkle.age += dt;
+                if (sparkle.age >= sparkle.life) { sparkles.splice(i, 1); continue; }
+                sparkle.vy += 95 * dt;
+                sparkle.x += sparkle.vx * dt;
+                sparkle.y += sparkle.vy * dt;
+                const drag = Math.pow(0.22, dt);
+                sparkle.vx *= drag;
+                sparkle.vy *= drag;
+            }
+            for (let i = ripples.length - 1; i >= 0; i--) {
+                ripples[i].age += dt;
+                if (ripples[i].age >= ripples[i].life) ripples.splice(i, 1);
+            }
+            render();
+            raf = requestAnimationFrame(tick);
+        }
+
+        function start() {
+            if (raf || document.hidden) return;
+            last = 0;
+            raf = requestAnimationFrame(tick);
+        }
+        function stop() {
+            if (raf) cancelAnimationFrame(raf);
+            raf = 0;
+            last = 0;
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) stop(); else start();
+        });
+        window.addEventListener('resize', () => {
+            window.clearTimeout(resizeTimer);
+            resizeTimer = window.setTimeout(resize, 120);
+        });
+        resize();
+        render();
+        start();
+        window.PTHubSnow = {refresh: () => { measureAt = 0; }};
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startSnow, {once: true});
+    else startSnow();
+
     window.PTHubLaunchTools = {
         labels,
         controls: {element, createDialog, block, button, statusText, choices},

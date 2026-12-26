@@ -682,6 +682,7 @@ pub fn run(steam_root: &Path, game_root: &Path, streaming: bool) -> Result<(), S
         "gameLoadingDecorations": design.game_loading_decorations,
         "skipLoadingScreen": skip_loading_screen,
         "animatedBackground": animated_background.unwrap_or(true),
+        "vignette": design.vignette,
     });
     let profile = format!("window.PanopticonDesign = {profile};");
     let identity = serde_json::json!({

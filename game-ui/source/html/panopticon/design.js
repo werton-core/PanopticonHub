@@ -148,6 +148,10 @@
         root.classList.add('pt-design-filter-loading');
         root.style.setProperty('--pt-design-loading-filter', loadingFilter);
     }
+    var vignette = Number(profile.vignette);
+    if (Number.isFinite(vignette) && vignette >= 0 && vignette <= 100) {
+        root.style.setProperty('--pt-vignette-opacity', String(vignette / 100));
+    }
     var chooserFilter = backgroundFilter('gameBrowserBackground');
 
     function stockChooser(container) {
@@ -482,11 +486,32 @@
         if (isVideo) playback = watchLoopVideo(media, function () {
             return profile.animatedBackground !== false && (!canPlay || canPlay());
         }, fallback);
+        var animatedImage = !isVideo && /\.gif(\?|$)/i.test(url);
+        var frozen = false;
+        function updatePlayback() {
+            if (disposed || !animatedImage || !canPlay) return;
+            var playing = canPlay();
+            if (!playing && !frozen) {
+                if (!media.complete || !media.naturalWidth) return;
+                try {
+                    var canvas = document.createElement('canvas');
+                    canvas.width = media.naturalWidth;
+                    canvas.height = media.naturalHeight;
+                    canvas.getContext('2d').drawImage(media, 0, 0);
+                    frozen = true;
+                    media.src = canvas.toDataURL('image/jpeg', 0.86);
+                } catch (_) {}
+            } else if (playing && frozen) {
+                frozen = false;
+                media.src = url;
+            }
+        }
         var unmount = function () {
             removeCustom();
             removeStock();
         };
         if (playback) unmount.updatePlayback = playback.updatePlayback;
+        else if (animatedImage) unmount.updatePlayback = updatePlayback;
         return unmount;
     }
 

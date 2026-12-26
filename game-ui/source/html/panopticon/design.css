@@ -154,6 +154,7 @@ body > .pt-design-backdrop .pt-design-stock-chooser img:not(:first-child) { visi
     right: 0;
     bottom: 0;
     left: 0;
+    opacity: var(--pt-vignette-opacity, 1);
     background: linear-gradient(0deg, #000a, #0002 46%, #0004 72%, #0007);
 }
 

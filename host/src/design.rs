@@ -57,6 +57,10 @@ pub struct Profile {
     pub assets: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game_loading_volume: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vignette: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_vignette: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub background_filters: BTreeMap<String, BackgroundFilter>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -83,6 +87,8 @@ impl Default for Profile {
             game_name: None,
             assets: BTreeMap::new(),
             game_loading_volume: None,
+            vignette: None,
+            frame_vignette: None,
             background_filters: BTreeMap::new(),
             layout: BTreeMap::new(),
             game_menu_layout: BTreeMap::new(),
@@ -372,6 +378,13 @@ impl Profile {
         if self.game_loading_volume == Some(30) || !self.assets.contains_key("gameLoadingMusic") {
             self.game_loading_volume = None;
         }
+        if self.vignette.is_some_and(|opacity| opacity > 100) {
+            return Err("Прозрачность виньетки должна быть от 0 до 100%.".into());
+        }
+        if self.vignette == Some(100) {
+            self.vignette = None;
+        }
+        self.frame_vignette = None;
         for (slot, filter) in &mut self.background_filters {
             if !BACKGROUND_SLOTS.contains(&slot.as_str()) {
                 return Err("Неизвестный фон для цветокоррекции.".into());
