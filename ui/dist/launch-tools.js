@@ -435,7 +435,8 @@
 
     function startSnow() {
         if (!document.body || window.PTHubSnow) return;
-        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const overlay = 'dialog[open], .modal:not(dialog), [role="dialog"]:not(dialog)';
         const canvas = document.createElement('canvas');
         canvas.className = 'pt-snow';
         canvas.setAttribute('aria-hidden', 'true');
@@ -443,8 +444,8 @@
         const ctx = canvas.getContext('2d');
         if (!ctx) { canvas.remove(); return; }
         const STEP = 6;
-        const MAX_GROUND = 30;
-        const MAX_CAP = 15;
+        const MAX_GROUND = 9;
+        const MAX_CAP = 6;
         let width = 0, height = 0, dpr = 1, columns = 0;
         let ground = new Float32Array(0);
         let surfaces = [];
@@ -464,10 +465,10 @@
                 const left = Math.max(2, rect.left + inset);
                 const right = Math.min(width - 2, rect.right - inset);
                 if (right - left < 16) return;
-                const key = Math.round(left) + ':' + Math.round(right);
+                const key = node;
                 const old = previous.get(key);
                 const taper = Math.min(24, (right - left) * 0.22);
-                next.push({key, left, right, top: rect.top, taper, piles: old ? old.piles : new Float32Array(Math.ceil((right - left) / STEP) + 1)});
+                next.push({key, left, right, top: rect.top, taper, piles: old && old.piles.length === Math.ceil((right - left) / STEP) + 1 ? old.piles : new Float32Array(Math.ceil((right - left) / STEP) + 1)});
             }
             for (const node of document.querySelectorAll('.btn-main')) add(node, 8);
             for (const node of document.querySelectorAll('.pt-design-actual-decor .pt-design-decoration')) {
@@ -502,35 +503,34 @@
             const nextColumns = Math.max(1, Math.ceil(width / STEP));
             const scaled = new Float32Array(nextColumns);
             for (let i = 0; i < nextColumns; i++) {
-                scaled[i] = ground.length ? ground[Math.min(ground.length - 1, Math.floor(i * ground.length / nextColumns))] : 0;
+                scaled[i] = ground.length ? ground[Math.min(ground.length - 1, Math.floor(i * ground.length / nextColumns))] : 1.6 + Math.sin(i * 0.19);
             }
             ground = scaled;
             columns = nextColumns;
             surfaces = [];
             collectSurfaces();
             const target = Math.max(26, Math.min(72, Math.round(width / 22)));
-            while (flakes.length < target) flakes.push(spawn({}));
+            while (flakes.length < target) {
+                const flake = spawn({});
+                flake.y = Math.random() * height;
+                flakes.push(flake);
+            }
             flakes.length = target;
             measureAt = 0;
         }
 
-        function settleGround(x, mass) {
-            let idx = Math.floor(x / STEP);
-            if (idx < 0) idx = 0; else if (idx >= columns) idx = columns - 1;
-            ground[idx] = Math.min(MAX_GROUND, ground[idx] + mass);
-            if (idx > 0) ground[idx - 1] = Math.min(MAX_GROUND, ground[idx - 1] + mass * 0.3);
-            if (idx + 1 < columns) ground[idx + 1] = Math.min(MAX_GROUND, ground[idx + 1] + mass * 0.3);
+        function settle(piles, x, maximum) {
+            const center = x / STEP;
+            for (let i = Math.max(0, Math.ceil(center - 4)); i <= Math.min(piles.length - 1, center + 4); i++) {
+                const shape = 0.74 + 0.16 * Math.sin(i * 0.19) + 0.1 * Math.cos(i * 0.47);
+                const weight = 0.5 + 0.5 * Math.cos((i - center) * Math.PI / 4);
+                piles[i] += (maximum * shape - piles[i]) * weight * 0.16;
+            }
         }
 
-        function settleSurface(surface, x, mass) {
-            const edge = Math.min(1, (x - surface.left) / surface.taper, (surface.right - x) / surface.taper);
-            if (edge <= 0) return;
-            mass *= edge;
-            let idx = Math.floor((x - surface.left) / STEP);
-            if (idx < 0) idx = 0; else if (idx >= surface.piles.length) idx = surface.piles.length - 1;
-            surface.piles[idx] = Math.min(MAX_CAP, surface.piles[idx] + mass);
-            if (idx > 0) surface.piles[idx - 1] = Math.min(MAX_CAP, surface.piles[idx - 1] + mass * 0.25);
-            if (idx + 1 < surface.piles.length) surface.piles[idx + 1] = Math.min(MAX_CAP, surface.piles[idx + 1] + mass * 0.25);
+        function capHeight(surface, x, value) {
+            const edge = Math.max(0, Math.min(1, (x - surface.left) / surface.taper, (surface.right - x) / surface.taper));
+            return value * edge * edge * (3 - 2 * edge);
         }
 
         function drawGround() {
@@ -555,19 +555,17 @@
             let any = false;
             for (let i = 0; i < piles.length; i++) if (piles[i] > 0.15) { any = true; break; }
             if (!any) return;
-            const taper = surface.taper;
-            const heightAt = (x, value) => value * Math.max(0, Math.min(1, (x - surface.left) / taper, (surface.right - x) / taper));
             ctx.beginPath();
-            ctx.moveTo(surface.left, surface.top + 1);
-            let px = surface.left, py = surface.top - heightAt(surface.left + STEP / 2, piles[0]);
+            ctx.moveTo(surface.left, surface.top + 0.4);
+            let px = surface.left, py = surface.top;
             ctx.lineTo(px, py);
             for (let i = 1; i < piles.length; i++) {
-                const x = surface.left + i * STEP, y = surface.top - heightAt(x + STEP / 2, piles[i]);
+                const x = Math.min(surface.right, surface.left + i * STEP), y = surface.top - capHeight(surface, x, piles[i]);
                 ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
                 px = x; py = y;
             }
             ctx.lineTo(px, py);
-            ctx.lineTo(surface.right, surface.top + 1);
+            ctx.lineTo(surface.right, surface.top + 0.4);
             ctx.closePath();
             ctx.fillStyle = 'rgba(240, 246, 255, 0.9)';
             ctx.fill();
@@ -582,17 +580,17 @@
                     vx: Math.cos(angle) * speed,
                     vy: Math.sin(angle) * speed - 16,
                     age: 0,
-                    life: 0.32 + Math.random() * 0.36,
+                    life: 0.18 + Math.random() * 0.14,
                     size: 1.1 + Math.random() * 1.9
                 });
             }
-            if (sparkles.length > 320) sparkles.splice(0, sparkles.length - 320);
+            if (sparkles.length > 96) sparkles.splice(0, sparkles.length - 96);
         }
 
         function meltSnowAt(x, y, amount, radius) {
             let melted = 0, meltedX = 0, meltedY = 0;
             const reach = radius || 58;
-            if (y > height - 230) {
+            if (y > height - 55) {
                 const from = Math.max(0, Math.floor((x - reach) / STEP));
                 const to = Math.min(columns - 1, Math.ceil((x + reach) / STEP));
                 for (let i = from; i <= to; i++) {
@@ -609,7 +607,7 @@
                 }
             }
             for (const surface of surfaces) {
-                if (Math.abs(y - surface.top) > 95 || x < surface.left - reach || x > surface.right + reach) continue;
+                if (Math.abs(y - surface.top) > 38 || x < surface.left - reach || x > surface.right + reach) continue;
                 const from = Math.max(0, Math.floor((x - reach - surface.left) / STEP));
                 const to = Math.min(surface.piles.length - 1, Math.ceil((x + reach - surface.left) / STEP));
                 for (let i = from; i <= to; i++) {
@@ -632,9 +630,9 @@
         }
 
         function addRipple(x, y) {
-            ripples.push({ x, y, age: 0, life: 0.62, start: 8, maxRadius: 112 });
+            ripples.push({ x, y, age: 0, life: 0.24, start: 4, maxRadius: 48 });
             if (ripples.length > 12) ripples.shift();
-            spawnSparkles(x, y, 10, 1.35);
+            spawnSparkles(x, y, 6, 0.9);
             for (const flake of flakes) {
                 const dx = flake.x - x, dy = flake.y - y;
                 if (dx * dx + dy * dy < 11025) {
@@ -647,7 +645,9 @@
 
         function onSnowClick(event) {
             if (event.button !== undefined && event.button !== 0) return;
+            if (canvas.hidden || motion.matches || document.hidden) return;
             addRipple(event.clientX, event.clientY);
+            render();
         }
         const downEvent = window.PointerEvent ? 'pointerdown' : 'mousedown';
         window.addEventListener(downEvent, onSnowClick, { capture: true, passive: true });
@@ -708,6 +708,10 @@
         function tick(now) {
             raf = 0;
             if (document.hidden) return;
+            if (last && !ripples.length && !sparkles.length && now - last < 1000 / 30 - 1) {
+                raf = requestAnimationFrame(tick);
+                return;
+            }
             if (!last) last = now;
             const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
             last = now;
@@ -724,9 +728,9 @@
                     if (flake.x < surface.left || flake.x > surface.right) continue;
                     let idx = Math.floor((flake.x - surface.left) / STEP);
                     if (idx < 0) idx = 0; else if (idx >= surface.piles.length) idx = surface.piles.length - 1;
-                    const level = surface.top - surface.piles[idx];
+                    const level = surface.top - capHeight(surface, flake.x, surface.piles[idx]);
                     if (flake.y >= level && flake.prevY < level) {
-                        settleSurface(surface, flake.x, 1.3);
+                        settle(surface.piles, flake.x - surface.left, MAX_CAP);
                         landed = true;
                         break;
                     }
@@ -735,7 +739,7 @@
                     let idx = Math.floor(flake.x / STEP);
                     if (idx < 0) idx = 0; else if (idx >= columns) idx = columns - 1;
                     if (flake.y >= height - ground[idx]) {
-                        settleGround(flake.x, 2.2);
+                        settle(ground, flake.x, MAX_GROUND);
                         landed = true;
                     }
                 }
@@ -771,16 +775,32 @@
             last = 0;
         }
 
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) stop(); else start();
+        function syncSnow() {
+            canvas.hidden = document.hidden || Boolean(document.querySelector(overlay));
+            if (canvas.hidden || motion.matches) {
+                stop();
+                sparkles.length = ripples.length = 0;
+                if (!canvas.hidden) render();
+                return;
+            }
+            if (!raf) {
+                measureAt = 0;
+                start();
+            }
+        }
+
+        document.addEventListener('visibilitychange', syncSnow);
+        motion.addEventListener('change', syncSnow);
+        new MutationObserver(syncSnow).observe(document.body, {
+            subtree: true, childList: true, attributes: true, attributeFilter: ['open']
         });
         window.addEventListener('resize', () => {
-            window.clearTimeout(resizeTimer);
-            resizeTimer = window.setTimeout(resize, 120);
+            cancelAnimationFrame(resizeTimer);
+            resizeTimer = requestAnimationFrame(() => { resize(); render(); });
         });
         resize();
         render();
-        start();
+        syncSnow();
         window.PTHubSnow = {refresh: () => { measureAt = 0; }};
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startSnow, {once: true});

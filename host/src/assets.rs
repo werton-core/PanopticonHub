@@ -233,6 +233,11 @@ pub fn serve(req: Request<Vec<u8>>) -> Asset {
         _ => preview.map_or(key, |(name, _)| name),
     });
     let response = response.header("content-type", mime).header("accept-ranges", "bytes");
+    let response = if matches!(key.rsplit('.').next(), Some("html" | "css" | "js")) {
+        response.header("cache-control", "no-store")
+    } else {
+        response
+    };
     if let Some(header) = req.headers().get("range") {
         if let Some((first, last)) = header.to_str().ok().and_then(|s| range(s, bytes.len())) {
             return response
